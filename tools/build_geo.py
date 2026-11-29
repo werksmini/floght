@@ -42,6 +42,7 @@ def layer(name, tol, pred=lambda p: True, minpts=2):
     return res
 geo={
  'coast':layer('ne_50m_coastline.json',0.008),
+ 'land':layer('ne_50m_land.json',0.02,minpts=4),
  'lakes':layer('ne_50m_lakes.json',0.012,minpts=4),
  'rivers':layer('ne_50m_rivers_lake_centerlines.json',0.012),
  'ranges':layer('regions.json',0.08,lambda p:p.get('FEATURECLA')=='Range/mtn',minpts=4),
@@ -76,3 +77,7 @@ cities.sort(key=lambda c:-c[3])
 geo['cities']=cities
 del geo['rangeNames']
 json.dump(geo,sys.stdout,separators=(',',':'),ensure_ascii=False)
+# detail layer (loaded on demand when zoomed in): 10m land + lakes
+if len(sys.argv)>2:
+    det={'land':layer('ne_10m_land.json',0.004,minpts=4),'lakes':layer('ne_10m_lakes.json',0.004,minpts=4)}
+    json.dump(det,open(sys.argv[2],'w'),separators=(',',':'))

@@ -67,6 +67,9 @@ input[type=range]{flex:1;accent-color:var(--fg)}
   <h3>Aircraft types</h3><div class="chips" id="g-types"></div>
   <p class="hint">Shapes: ▲ filled = jets &amp; airliners · △ outlined = light aircraft · ◆ helicopter · ■ on ground · underline = military. With Color on, shapes are filled with the color.</p>
   <div class="row"><span>min alt</span><input type="range" id="minAlt" min="0" max="40000" step="1000"><span id="minAltV" style="width:70px;text-align:right"></span></div>
+  <h3>Density</h3><div class="chips" id="g-dens"></div>
+  <p class="hint" id="densHint"></p>
+  <h3>Labels from zoom</h3><div class="chips" id="g-labz"></div>
   <h3>Displayed info</h3><div class="chips" id="g-info"></div>
   <p class="hint">Tap a plane or airport for details &amp; photo. Route looks up the callsign on adsbdb.com (airline flights only).</p>
   <h3>Vector</h3><div class="chips" id="g-vec"></div>
@@ -74,7 +77,7 @@ input[type=range]{flex:1;accent-color:var(--fg)}
   <h3>Accel / decel</h3><div class="chips" id="g-scheme"></div><div class="chips" id="g-acc" style="margin-top:6px"></div>
   <p class="hint" id="accHint"></p>
   <h3>Base map</h3><div class="chips" id="g-layers"></div>
-  <p class="hint">Topo colors &amp; hillshade apply to the Color theme and load elevation tiles (needs internet).</p>
+  <p class="hint">Land is filled and water left open in every theme. Hillshade adds terrain relief (gray in Light/Dark, on top of topo colors in Color) and loads elevation tiles; Topo colors apply to the Color theme.</p>
   <h3>Airspace</h3><div class="chips" id="g-air"></div>
   <p class="hint">Rings are approximate (large ≈ 30 / 10 nm, medium ≈ 5 nm), not official Class B/C/D boundaries.</p>
   <h3>Data</h3><div class="chips" id="g-src"></div>
@@ -100,7 +103,7 @@ const DEF={theme:'dark',colorBy:'none',
  types:{heavy:1,airliner:1,mid:1,light:1,heli:1,mil:1,other:1},ground:0,minAlt:0,
  info:{call:1,type:1,route:0,carrier:0,alt:1,spd:1,vs:0,reg:0,hdg:0,sqk:0},
  vecMin:2,acc:{tip:1,text:1,gap:0,spread:0},
- layers:{coast:1,water:1,ranges:1,peaks:1,cities:0,borders:0,states:0,topo:1,shade:1},air:{rings:1,names:1},src:'auto',proxy:0,relay:'https://floght-relay.parkermusselman.workers.dev',relayV:0,view:{lon:-74,lat:40.7,z:8}};
+ layers:{coast:1,water:1,ranges:1,peaks:1,cities:0,borders:0,states:0,topo:1,shade:1},air:{rings:1,names:1},density:'all',labelZ:6.5,src:'auto',proxy:0,relay:'https://floght-relay.parkermusselman.workers.dev',relayV:0,view:{lon:-74,lat:40.7,z:8}};
 let S=JSON.parse(JSON.stringify(DEF));
 try{const o=JSON.parse(localStorage.getItem('floght')||'null');if(o)for(const k in DEF){if(o[k]!==undefined)S[k]=(typeof DEF[k]==='object')?Object.assign({},DEF[k],o[k]):o[k]}}catch(e){}
 if(!S.relayV){S.relay=DEF.relay;S.relayV=1}
@@ -123,7 +126,7 @@ function dec(arr){return arr.map(e=>{const n=(e.length-2)/2+1,f=new Float64Array
  for(let i=0;i<n;i++){if(i){x+=e[2*i]/100;y+=e[2*i+1]/100}const X=mx(x),Y=my(y);f[2*i]=X;f[2*i+1]=Y;if(X<mnx)mnx=X;if(X>mxx)mxx=X;if(Y<mny)mny=Y;if(Y>mxy)mxy=Y}
  return{f,b:[mnx,mny,mxx,mxy]}})}
 const L={},APBY={};
-if(GEO){for(const k of['coast','lakes','rivers','ranges','borders','states'])L[k]=dec(GEO[k]);
+if(GEO){for(const k of['coast','land','lakes','rivers','ranges','borders','states'])L[k]=dec(GEO[k]||[]);
  L.peaks=GEO.peaks.map(p=>({x:mx(p[0]),y:my(p[1]),n:p[2],e:p[3]}));
  L.ap=GEO.airports.map(a=>({lon:a[0],lat:a[1],x:mx(a[0]),y:my(a[1]),code:a[2],big:a[3]==2,icao:a[4],name:a[5],city:a[6],cc:a[7],elev:a[8],wiki:a[9],rw:a[10]||[]}));
  for(const a of L.ap)APBY[a.icao]=a;
@@ -148,7 +151,7 @@ function ingest(list,tnow,keep){
   if(!last||t>last.t){h.push({t,lat:r.lat,lon:r.lon,x:mx(r.lon),y:my(r.lat),gs:p.gs});while(h.length&&(t-h[0].t>150000||h.length>30))h.shift()}
   p.acc=accel(p);
  }
- if(!keep){for(const [id,p] of AC)if(!seen.has(id)&&tnow-(p.rx||0)>60000)AC.delete(id);
+ if(!keep){for(const [id,p] of AC)if(!seen.has(id)&&tnow-(p.rx||0)>maxAge)AC.delete(id);
  if(sel&&!AC.has(sel))sel=null}
 }
 // least-squares slope of ground speed over the last 45 s -> kt/s (null if unknown)
@@ -224,13 +227,14 @@ async function fetchAny(mk){const now=Date.now(),errs=[],ord=SRCS.map((_,i)=>i).
   try{const r=await Promise.any(tries);clearTimeout(to);ac.abort();return r}catch(e){clearTimeout(to);errs.push('proxies: '+((e.errors||[]).map(x=>x.message||x).slice(0,3).join(' | ')||e.message))}}
  pollErr=errs.join('; ');return null}
 // one query covers a 250 nm circle (API max); zoomed far out, tile the screen with up to 4
-let tileIx=0;
+let tileIx=0,maxAge=60000;
 async function pollLive(){
  const lat=latOf(cy),lon=lonOf(cx),m=mpp(lat)/NM,hw=W/2*m,hh=H/2*m,pts=[];
  if(Math.hypot(hw,hh)<=250)pts.push([lat,lon,Math.max(20,Math.ceil(Math.hypot(hw,hh)))]);
- else{const nx=Math.min(2,Math.ceil(2*hw/353)),ny=Math.min(2,Math.ceil(2*hh/353));
+ else{const nx=Math.min(4,Math.ceil(2*hw/353)),ny=Math.min(3,Math.ceil(2*hh/353));
   for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){const dx=-hw+(i+.5)*2*hw/nx,dy=hh-(j+.5)*2*hh/ny;pts.push([lat+dy/60,lon+dx/(60*Math.cos(lat*D2R)),Math.min(250,Math.ceil(Math.hypot(hw/nx,hh/ny)))])}}
  // one tile per tick, rotating; planes expire by age (60 s), so missing a tile doesn't blank it
+ maxAge=Math.max(60000,pts.length*5000*2.5);
  const[la,lo,r]=pts[tileIx++%pts.length],l=await fetchAny(sr=>sr[1](la.toFixed(3),lo.toFixed(3),r));
  if(!l)return false;if(mode!=='live')AC.clear();ingest(l.filter(r=>r.hex),Date.now());mode='live';lastOk=Date.now();pollErr='';return true}
 // flight view: only follow the selected aircraft
@@ -289,15 +293,18 @@ const LUT=(()=>{const lut=new Uint8Array(2001*3);for(let i=0;i<=2000;i++){const 
  lut[i*3]=c[0];lut[i*3+1]=c[1];lut[i*3+2]=c[2]}return lut})();
 const TILES=new Map();let wanted=new Map(),tActive=0,frame=0;
 const tk=(z,x,y)=>z+'/'+x+'/'+y;
-function renderTile(t){
- const e=t.e,g=t.c.getContext('2d'),id=g.createImageData(256,256),d=id.data,z=t.z,n=1<<z;
+const tileMode=()=>isColor()?(S.layers.topo?'c':'cs'):isDark()?'d':'l';
+function renderTile(t){t.mk=tileMode()+S.layers.shade;
+ const e=t.e,g=t.c.getContext('2d'),id=g.createImageData(256,256),d=id.data,z=t.z,n=1<<z,mono=!isColor()||!S.layers.topo,dk=isDark();
  const cs=156543.03392*Math.cos(latOf((t.y+.5)/n)*D2R)/n,EX=z<=5?5:z<=8?3:2,sh=S.layers.shade;
  for(let j=0;j<256;j++)for(let i=0;i<256;i++){const ix=j*256+i,el=e[ix];
   const li=Math.max(0,Math.min(2000,Math.round((el+11000)/10)))*3;let r=LUT[li],gg=LUT[li+1],b=LUT[li+2];
   if(sh&&el>0){const xl=e[j*256+(i>0?i-1:i)],xr=e[j*256+(i<255?i+1:i)],yu=e[(j>0?j-1:j)*256+i],yd=e[(j<255?j+1:j)*256+i];
    const nx=-(xr-xl)/(2*cs)*EX,ny=-(yd-yu)/(2*cs)*EX,len=Math.sqrt(nx*nx+ny*ny+1),f=((-.5*nx-.5*ny+.707)/len)/.707;
-   const m=Math.max(.62,Math.min(1.22,1+(f-1)*.9));r*=m;gg*=m;b*=m}
-  const o=ix*4;d[o]=r;d[o+1]=gg;d[o+2]=b;d[o+3]=255}
+   const m=Math.max(.62,Math.min(1.22,1+(f-1)*.9));
+   if(mono){const o=ix*4,k=m-1;if(k<0){d[o]=d[o+1]=d[o+2]=0;d[o+3]=Math.min(255,-k*(dk?420:300))}else{d[o]=d[o+1]=d[o+2]=255;d[o+3]=Math.min(255,k*(dk?260:380))}continue}
+   r*=m;gg*=m;b*=m}
+  const o=ix*4;if(mono){d[o+3]=0;continue}d[o]=r;d[o+1]=gg;d[o+2]=b;d[o+3]=255}
  g.putImageData(id,0,0)}
 function loadTile(z,x,y){const k=tk(z,x,y),t={z,x,y,s:'load',u:frame,c:document.createElement('canvas'),e:null,ts:Date.now()};t.c.width=t.c.height=256;TILES.set(k,t);tActive++;
  const im=new Image();im.crossOrigin='anonymous';
@@ -313,10 +320,10 @@ function drawTopo(vb,sc){
  const x0=Math.floor(vb[0]*n),x1=Math.floor(vb[2]*n),y0=Math.max(0,Math.floor(vb[1]*n)),y1=Math.min(n-1,Math.floor(vb[3]*n));
  wanted=new Map();ctx.imageSmoothingEnabled=true;
  for(let ty=y0;ty<=y1;ty++)for(let tx0=x0;tx0<=x1;tx0++){const tx=((tx0%n)+n)%n,k=tk(tz,tx,ty),t=TILES.get(k),dx=(tx0/n-cx)*sc+W/2,dy=(ty/n-cy)*sc+H/2;
-  if(t&&t.s==='ok'){t.u=frame;ctx.drawImage(t.c,dx-.5,dy-.5,ts+1,ts+1)}
+  if(t&&t.s==='ok'){t.u=frame;if(t.mk!==tileMode()+S.layers.shade)renderTile(t);ctx.drawImage(t.c,dx-.5,dy-.5,ts+1,ts+1)}
   else{if(!t||t.s==='err')wanted.set(k,[tz,tx,ty]);
    for(let a=1;a<=5&&tz-a>=0;a++){const pz=tz-a,m=1<<a,pt=TILES.get(tk(pz,tx>>a,ty>>a));
-    if(pt&&pt.s==='ok'){const sw=256/m;ctx.drawImage(pt.c,(tx&(m-1))*sw,(ty&(m-1))*sw,sw,sw,dx-.5,dy-.5,ts+1,ts+1);break}}}}
+    if(pt&&pt.s==='ok'){if(pt.mk!==tileMode()+S.layers.shade)renderTile(pt);const sw=256/m;ctx.drawImage(pt.c,(tx&(m-1))*sw,(ty&(m-1))*sw,sw,sw,dx-.5,dy-.5,ts+1,ts+1);break}}}}
  pumpTiles();evictTiles()}
 
 /* ---------- colours ---------- */
@@ -332,6 +339,7 @@ function planeColor(p){if(!isColor())return null;switch(S.colorBy){
  case'vs':return css(lift(p.vr>300?UP:p.vr<-300?DOWN:FLAT));
  case'acc':return css(lift(p.acc==null||Math.abs(p.acc)<.25?FLAT:p.acc>0?UP:DOWN))}
  return null}
+function mapCols(){const d=isDark();return isColor()?{sea:'#a9d3ea',land:'#e6e2d3',lake:'#a9d3ea'}:d?{sea:'#000',land:'#1b1b1b',lake:'#000'}:{sea:'#e3e6e8',land:'#fff',lake:'#e3e6e8'}}
 function pal(){const d=isDark(),c=isColor();return c?
  {coast:'rgba(25,35,45,.9)',lake:'rgba(50,115,175,.95)',river:'rgba(45,115,180,.95)',range:'rgba(105,65,35,.65)',border:'rgba(125,40,95,.6)',state:'rgba(125,40,95,.35)',peak:'rgba(70,45,25,.95)',air:'rgba(122,46,158,.38)',ap:'#5b1f78',text:'#111',halo:'rgba(255,255,255,.85)'}:
  (f=>({coast:`rgba(${f},.95)`,lake:`rgba(${f},.55)`,river:`rgba(${f},.5)`,range:`rgba(${f},.28)`,border:`rgba(${f},.4)`,state:`rgba(${f},.2)`,peak:`rgba(${f},.7)`,air:`rgba(${f},.26)`,ap:d?'#fff':'#000',text:d?'#fff':'#000',halo:d?'#000':'#fff'}))(d?'255,255,255':'0,0,0')}
@@ -359,6 +367,13 @@ function drawFV(P,now){const p=AC.get(fv.id);if(!p)return;const[wx,wy,la]=nowPos
 /* ---------- drawing ---------- */
 let needDraw=false;const dirty=()=>{if(!needDraw){needDraw=true;requestAnimationFrame(draw)}};
 const bg=()=>isDark()?'#000':'#fff';
+// detail coastline/lakes (10m) fetched once, used when zoomed in
+let DET=null,detState=0;
+function wantDetail(){if(detState)return;detState=1;fetch('detail.json').then(r=>{if(!r.ok)throw 0;return r.json()}).then(j=>{DET={land:dec(j.land),lakes:dec(j.lakes)};detState=2;dirty()}).catch(()=>{detState=3})}
+const landSet=()=>Z>=4.5&&DET?DET.land:L.land, lakeSet=()=>Z>=4.5&&DET?DET.lakes:L.lakes;
+function tracePath(arr,vb){const sc=scale();ctx.beginPath();
+ for(const l of arr){const b=l.b;if(b[2]<vb[0]||b[0]>vb[2]||b[3]<vb[1]||b[1]>vb[3])continue;
+  const f=l.f;for(let i=0;i<f.length;i+=2){const x=(f[i]-cx)*sc+W/2,y=(f[i+1]-cy)*sc+H/2;i?ctx.lineTo(x,y):ctx.moveTo(x,y)}ctx.closePath()}}
 function strokeLines(arr,vb,color,w,dash,fill){
  if(!arr)return;const sc=scale();ctx.beginPath();
  for(const l of arr){const b=l.b;if(b[2]<vb[0]||b[0]>vb[2]||b[3]<vb[1]||b[1]>vb[3])continue;
@@ -377,15 +392,19 @@ function draw(){
  if(sel&&!fv){const sp=AC.get(sel),r=sp&&ROUTES.get(sp.call);if(r&&r.s==='ok'&&r.o.lat!=null&&r.d.lat!=null&&routeFit(sp,r))enterFV(sp,r)}
  const now=Date.now(),sc=scale(),vb=[cx-W/2/sc,cy-H/2/sc,cx+W/2/sc,cy+H/2/sc],P=pal(),F=isDark()?'255,255,255':'0,0,0',col=isColor(),ly=S.layers;
  ctx.setTransform(DPR,0,0,DPR,0,0);
- ctx.fillStyle=col?(ly.topo?'#bfe0f0':'#f3efe6'):bg();ctx.fillRect(0,0,W,H);
- if(col&&ly.topo)drawTopo(vb,sc);
+ const MC=mapCols(),hasLand=GEO&&L.land&&L.land.length;if(Z>=4.5)wantDetail();
+ ctx.fillStyle=hasLand?MC.sea:bg();ctx.fillRect(0,0,W,H);
+ if(hasLand){const LS=landSet();tracePath(LS,vb);ctx.fillStyle=MC.land;ctx.fill('evenodd');
+  if((col&&ly.topo)||ly.shade){ctx.save();tracePath(LS,vb);ctx.clip('evenodd');drawTopo(vb,sc);ctx.restore()}
+  if(ly.water){tracePath(lakeSet(),vb);ctx.fillStyle=MC.lake;ctx.fill('evenodd')}}
+ else if(col&&ly.topo)drawTopo(vb,sc);
  ctx.font='10px ui-monospace,Menlo,Consolas,monospace';ctx.lineJoin='round';ctx.textBaseline='alphabetic';
  if(GEO){
   if(ly.states&&Z>=4)strokeLines(L.states,vb,P.state,.7,[1,3]);
   if(ly.borders)strokeLines(L.borders,vb,P.border,.8,[3,3]);
   if(ly.ranges)strokeLines(L.ranges,vb,P.range,.8,[6,4]);
-  if(ly.water){strokeLines(L.lakes,vb,P.lake,.8,null,col?'#bfe0f0':null);if(Z>=3.5)strokeLines(L.rivers,vb,P.river,.8)}
-  if(ly.coast)strokeLines(L.coast,vb,P.coast,1.1);
+  if(ly.water){strokeLines(lakeSet(),vb,P.lake,.7);if(Z>=3.5)strokeLines(L.rivers,vb,P.river,.8)}
+  if(ly.coast){if(Z>=4.5&&DET){tracePath(DET.land,vb);ctx.strokeStyle=P.coast;ctx.lineWidth=1;ctx.stroke()}else strokeLines(L.coast,vb,P.coast,1.1)}
   if(ly.peaks&&Z>=4.5){ctx.strokeStyle=P.peak;ctx.lineWidth=1;
    for(const p of L.peaks){if(p.x<vb[0]||p.x>vb[2]||p.y<vb[1]||p.y>vb[3])continue;const x=sx(p.x),y=sy(p.y);
     ctx.beginPath();ctx.moveTo(x,y-4);ctx.lineTo(x+3.5,y+2.5);ctx.lineTo(x-3.5,y+2.5);ctx.closePath();ctx.stroke();
@@ -417,15 +436,15 @@ function draw(){
   if(fv&&p.id!==fv.id)continue;
   if(!S.types[group(p)])continue;if(p.gnd&&!S.ground)continue;if(!p.gnd&&p.alt<S.minAlt)continue;
   const[wx,wy,lat]=nowPos(p,now);if(wx<vb[0]-.02||wx>vb[2]+.02||wy<vb[1]-.02||wy>vb[3]+.02)continue;
-  const g=group(p);vis.push({p,x:sx(wx),y:sy(wy),lat,k:(p.id===sel?1e7:0)+(g==='heavy'?3e5:g==='airliner'?2e5:g==='mil'?1.5e5:0)+(p.gnd?0:p.alt)})}
+  const g=group(p);if(S.density==='major'&&Z<7.5&&p.id!==sel&&!(g==='heavy'||g==='airliner'||g==='mil'))continue;vis.push({p,x:sx(wx),y:sy(wy),lat,k:(p.id===sel?1e7:0)+(g==='heavy'?3e5:g==='airliner'?2e5:g==='mil'?1.5e5:0)+(p.gnd?0:p.alt)})}
  vis.sort((a,b)=>b.k-a.k);
  const CS=22,occ=new Set(),cell=(x,y)=>Math.floor(x/CS)+','+Math.floor(y/CS),LC=12,locc=new Set();
  const lfree=b=>{for(let gx=Math.floor(b[0]/LC);gx<=Math.floor(b[2]/LC);gx++)for(let gy=Math.floor(b[1]/LC);gy<=Math.floor(b[3]/LC);gy++)if(locc.has(gx+','+gy))return false;return true};
  const ltake=b=>{for(let gx=Math.floor(b[0]/LC);gx<=Math.floor(b[2]/LC);gx++)for(let gy=Math.floor(b[1]/LC);gy<=Math.floor(b[3]/LC);gy++)locc.add(gx+','+gy)};
  for(const{p,x,y,lat}of vis){
   p.sx=x;p.sy=y;shown++;hits.push(p);p.lb=null;
-  {const c=cell(x,y);if(occ.has(c)&&p.id!==sel){ctx.fillStyle=planeColor(p)||`rgb(${F})`;ctx.globalAlpha=.55;ctx.beginPath();ctx.arc(x,y,1.6,0,6.283);ctx.fill();ctx.globalAlpha=1;continue}occ.add(c);ltake([x-7,y-7,x+7,y+7])}
-  if((S.info.route||p.id===sel)&&(Z>=6.5||p.id===sel))wantRoute(p);
+  if(S.density==='even'){const c=cell(x,y);if(occ.has(c)&&p.id!==sel){ctx.fillStyle=planeColor(p)||`rgb(${F})`;ctx.globalAlpha=.55;ctx.beginPath();ctx.arc(x,y,1.6,0,6.283);ctx.fill();ctx.globalAlpha=1;continue}occ.add(c)}ltake([x-7,y-7,x+7,y+7]);
+  if((S.info.route||p.id===sel)&&(Z>=Math.max(6.5,S.labelZ)||p.id===sel))wantRoute(p);
   const isel=p.id===sel,ux=Math.sin(p.trk*D2R),uy=-Math.cos(p.trk*D2R),ppn=NM/mpp(lat),a=p.acc||0,pc=planeColor(p),ink=pc||`rgb(${F})`;
   ctx.strokeStyle=ink;ctx.fillStyle=ink;ctx.lineWidth=1;
   if(S.acc.spread&&!p.gnd){const h=p.hist;for(let i=h.length-2,k=0;i>=0&&k<6;i--,k++){ctx.globalAlpha=1-k*.15;ctx.beginPath();ctx.arc(sx(h[i].x),sy(h[i].y),1.4,0,6.283);ctx.fill()}ctx.globalAlpha=1}
@@ -451,7 +470,7 @@ function draw(){
   if(g==='mil'){ctx.beginPath();ctx.moveTo(-s,s+3);ctx.lineTo(s,s+3);ctx.stroke()}
   ctx.restore();
   if(isel){ctx.beginPath();ctx.arc(x,y,12,0,6.283);ctx.lineWidth=1;ctx.strokeStyle=P.text;ctx.stroke()}
-  if(Z>=5||isel){const I=S.info,l1=[],l2=[];
+  if(Z>=S.labelZ||isel){const I=S.info,l1=[],l2=[];
    if(I.call)l1.push(p.call||p.id.toUpperCase());if(I.type&&p.type)l1.push(p.type);if(I.reg&&p.reg)l1.push(p.reg);
    if(I.carrier){const c=carrierOf(p);if(c)l1.push(c)}
    if(I.route){const r=routeStr(p);if(r)l1.push(r)}
@@ -568,6 +587,9 @@ radio('g-theme',[['light','Light'],['dark','Dark'],['color','Color']],()=>S.them
 paintColor=radio('g-color',[['none','None'],['alt','Altitude'],['spd','Speed'],['type','Type'],['vs','Climb/desc'],['acc','Accel']],()=>S.colorBy,v=>S.colorBy=v);
 chips('g-types',[...GROUPS.map(g=>[g[0],g[1]]),['ground','On ground']],k=>k==='ground'?S.ground:S.types[k],(k,v)=>{k==='ground'?S.ground=v?1:0:S.types[k]=v?1:0});
 const ma=$('minAlt');ma.value=S.minAlt;const maV=()=>$('minAltV').textContent=S.minAlt?S.minAlt.toLocaleString('en-US')+' ft':'off';maV();ma.oninput=()=>{S.minAlt=+ma.value;maV();save();dirty()};
+const DH={all:'All planes: every aircraft gets a full symbol at every zoom.',even:'Even: one symbol per screen cell, biggest/highest first; the rest show as small dots.',major:'Priority: zoomed out (below city level) only airliners, heavies and military; everything shows when zoomed in.'};
+radio('g-dens',[['all','All planes'],['even','Even'],['major','Priority']],()=>S.density,v=>{S.density=v;$('densHint').textContent=DH[v]});$('densHint').textContent=DH[S.density]||'';
+radio('g-labz',[['5','Region'],['6.5','Metro'],['8','City'],['99','Selected only']],()=>String(S.labelZ),v=>S.labelZ=+v);
 chips('g-info',[['call','Callsign'],['type','Type'],['route','Route'],['carrier','Carrier'],['reg','Reg'],['alt','Altitude'],['vs','V/S'],['spd','Speed'],['hdg','Heading'],['sqk','Squawk']],k=>S.info[k],(k,v)=>S.info[k]=v?1:0);
 radio('g-vec',[[0,'Off'],[1,'1 min'],[2,'2 min'],[5,'5 min'],[10,'10 min']],()=>String(S.vecMin),v=>S.vecMin=+v);
 const AH={tip:'Tip: open chevrons ›› on the leader = speeding up, a cross-bar | = slowing. Doubled when strong.',text:'Text: ▲ / ▼ after the speed (▲▲ strong).',gap:'Gap: a tick marks where it would be at constant speed; the leader runs past it (accel) or stops short (decel).',spread:'Spread: dots of past positions at fixed intervals; wide spacing = accelerating, bunched = decelerating.'};
@@ -584,7 +606,7 @@ $('relay').value=S.relay||'';$('relaySave').onclick=()=>{S.relay=$('relay').valu
 chips('g-proxy',[['proxy','Proxy fallback']],k=>S[k],(k,v)=>{S[k]=v?1:0;srcDown.clear();tick()});
 radio('g-src',[['auto','Live (auto demo)'],['live','Live only'],['demo','Demo only']],()=>S.src,v=>{S.src=v;AC.clear();sel=null;demoAC=[];mode=v==='demo'?'demo':'offline';tick()});
 
-$('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lines=['build: 1129-1525','online: '+navigator.onLine];out.textContent='testing…';
+$('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lines=['build: 1129-1545','online: '+navigator.onLine];out.textContent='testing…';
  const tests=[['control: github',()=>'https://api.github.com/zen'],['control: adsbdb',()=>'https://api.adsbdb.com/v0/callsign/UAL1'],...SRCS.map(sr=>[sr[0],()=>sr[1](la,lo,20)])];
  for(const[nm,uf]of tests){const url=uf(),t0=performance.now();let r;
   try{const res=await fetch(url,{referrerPolicy:'no-referrer'});r='HTTP '+res.status+' · '+Math.round(performance.now()-t0)+' ms'}
