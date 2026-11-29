@@ -183,11 +183,11 @@ const fromOpenSky=st=>(st||[]).filter(v=>v[5]!=null&&v[6]!=null).map(v=>({hex:v[
 let pollTimer=null,polling=false,srcPref=0;const srcDown=new Map();
 async function fetchAny(mk){const now=Date.now(),errs=[],ord=SRCS.map((_,i)=>i).sort((a,b)=>(((srcDown.get(a)||0)>now)-((srcDown.get(b)||0)>now))||(((a-srcPref+5)%5)-((b-srcPref+5)%5)));
  for(const i of ord){try{const ac=new AbortController(),to=setTimeout(()=>ac.abort(),6000);
-   const res=await fetch(mk(SRCS[i]),{signal:ac.signal});clearTimeout(to);
+   const res=await fetch(mk(SRCS[i]),{signal:ac.signal,referrerPolicy:'no-referrer'});clearTimeout(to);
    if(!res.ok)throw new Error(res.status);const j=await res.json();srcPref=i;srcDown.delete(i);return Array.isArray(j.ac)?j.ac:Array.isArray(j.aircraft)?j.aircraft:('states' in j?fromOpenSky(j.states):[])}
   catch(e){errs.push(SRCS[i][0]+': '+(e.message||e));srcDown.set(i,Date.now()+20000)}}
  if(S.proxy){for(const i of ord){try{const ac=new AbortController(),to=setTimeout(()=>ac.abort(),9000);
-   const res=await fetch('https://api.allorigins.win/raw?url='+encodeURIComponent(mk(SRCS[i])),{signal:ac.signal});clearTimeout(to);
+   const res=await fetch('https://api.allorigins.win/raw?url='+encodeURIComponent(mk(SRCS[i])),{signal:ac.signal,referrerPolicy:'no-referrer'});clearTimeout(to);
    if(!res.ok)throw new Error(res.status);const j=await res.json();srcPref=i;return Array.isArray(j.ac)?j.ac:Array.isArray(j.aircraft)?j.aircraft:('states' in j?fromOpenSky(j.states):[])}
   catch(e){errs.push(SRCS[i][0]+' via proxy: '+(e.message||e))}}}
  pollErr=errs.join('; ');return null}
@@ -533,15 +533,18 @@ function accChips(){chips('g-acc',[['tip','Tip'],['text','Text'],['gap','Gap'],[
 accChips();upHint();paintScheme();
 chips('g-layers',[['coast','Coast'],['water','Rivers & lakes'],['ranges','Mountain ranges'],['peaks','Peaks'],['cities','Cities'],['borders','Country borders'],['states','State lines'],['topo','Topo colors'],['shade','Hillshade']],k=>S.layers[k],(k,v)=>{S.layers[k]=v?1:0;if(k==='shade')for(const t of TILES.values())if(t.e)renderTile(t)});
 chips('g-air',[['rings','Airspace rings'],['names','Airport codes']],k=>S.air[k],(k,v)=>S.air[k]=v?1:0);
-chips('g-proxy',[['proxy','Proxy fallback']],k=>S[k],(k,v)=>S[k]=v?1:0);
+chips('g-proxy',[['proxy','Proxy fallback']],k=>S[k],(k,v)=>{S[k]=v?1:0;srcDown.clear();tick()});
 radio('g-src',[['auto','Live (auto demo)'],['live','Live only'],['demo','Demo only']],()=>S.src,v=>{S.src=v;AC.clear();sel=null;demoAC=[];mode=v==='demo'?'demo':'offline';tick()});
 
 $('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lines=['online: '+navigator.onLine];out.textContent='testing…';
  const tests=[['control: github',()=>'https://api.github.com/zen'],['control: adsbdb',()=>'https://api.adsbdb.com/v0/callsign/UAL1'],...SRCS.map(sr=>[sr[0],()=>sr[1](la,lo,20)])];
  for(const[nm,uf]of tests){const url=uf(),t0=performance.now();let r;
-  try{const res=await fetch(url,{cache:'no-store'});r='HTTP '+res.status+' · '+Math.round(performance.now()-t0)+' ms'}
-  catch(e){let why='network blocked / no response';try{await fetch(url,{mode:'no-cors',cache:'no-store'});why='reachable but CORS-blocked'}catch(_){}r='FAIL ('+(e.message||e)+') → '+why}
+  try{const res=await fetch(url,{referrerPolicy:'no-referrer'});r='HTTP '+res.status+' · '+Math.round(performance.now()-t0)+' ms'}
+  catch(e){let why='network blocked / no response';try{await fetch(url,{mode:'no-cors'});why='reachable but CORS-blocked'}catch(_){}r='FAIL ('+(e.message||e)+') → '+why}
   lines.push(nm+': '+r);out.textContent=lines.join('\n')+'\n…'}
+ {const url='https://api.allorigins.win/raw?url='+encodeURIComponent(SRCS[0][1](la,lo,20)),t0=performance.now();let r;
+  try{const res=await fetch(url);r='HTTP '+res.status+' · '+Math.round(performance.now()-t0)+' ms'}catch(e){r='FAIL ('+(e.message||e)+')'}
+  lines.push('via proxy (adsb.lol): '+r)}
  out.textContent=lines.join('\n')};
 /* ---------- go ---------- */
 setTheme();resize();startPolling();setInterval(dirty,500);
