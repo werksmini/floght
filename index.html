@@ -103,6 +103,7 @@ const DEF={theme:'dark',colorBy:'none',
  layers:{coast:1,water:1,ranges:1,peaks:1,cities:0,borders:0,states:0,topo:1,shade:1},air:{rings:1,names:1},src:'auto',proxy:0,relay:'https://floght-relay.parkermusselman.workers.dev',view:{lon:-74,lat:40.7,z:8}};
 let S=JSON.parse(JSON.stringify(DEF));
 try{const o=JSON.parse(localStorage.getItem('floght')||'null');if(o)for(const k in DEF){if(o[k]!==undefined)S[k]=(typeof DEF[k]==='object')?Object.assign({},DEF[k],o[k]):o[k]}}catch(e){}
+if(!S.relayV){S.relay=DEF.relay;S.relayV=1}
 try{const q=new URLSearchParams(location.search).get('relay');if(q!==null){S.relay=q.trim();localStorage.setItem('floght',JSON.stringify(S));history.replaceState(null,'',location.pathname)}}catch(e){}
 const save=()=>{try{localStorage.setItem('floght',JSON.stringify(S))}catch(e){}};
 const isDark=()=>S.theme==='dark',isColor=()=>S.theme==='color';
