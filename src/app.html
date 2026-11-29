@@ -69,6 +69,8 @@ input[type=range]{flex:1;accent-color:var(--fg)}
   <div class="row"><span>min alt</span><input type="range" id="minAlt" min="0" max="40000" step="1000"><span id="minAltV" style="width:70px;text-align:right"></span></div>
   <h3>Density</h3><div class="chips" id="g-dens"></div>
   <p class="hint" id="densHint"></p>
+  <h3>On tap</h3><div class="chips" id="g-fv"></div>
+  <p class="hint">Zoom to route: tapping a plane with a known route flies the map out to show the whole origin → destination path. Off: the map stays put and only the info card opens.</p>
   <h3>Labels from zoom</h3><div class="chips" id="g-labz"></div><div class="chips" id="g-labov"></div>
   <p class="hint">Labels skip a plane only when they would cover another label; they try right, left, below, then above first.</p>
   <h3>Displayed info</h3><div class="chips" id="g-info"></div>
@@ -104,7 +106,7 @@ const DEF={theme:'dark',colorBy:'none',
  types:{heavy:1,airliner:1,mid:1,light:1,heli:1,mil:1,other:1},ground:0,minAlt:0,
  info:{call:1,type:1,route:0,carrier:0,alt:1,spd:1,vs:0,reg:0,hdg:0,sqk:0},
  vecMin:2,acc:{tip:1,text:1,gap:0,spread:0},
- layers:{vec:1,roads:1,coast:1,water:1,ranges:1,peaks:1,cities:0,borders:0,states:0,topo:1,shade:1},air:{rings:1,names:1},density:'all',labelZ:6.5,labOv:0,src:'auto',proxy:0,relay:'https://floght-relay.parkermusselman.workers.dev',relayV:0,view:{lon:-74,lat:40.7,z:8}};
+ layers:{vec:1,roads:1,coast:1,water:1,ranges:1,peaks:1,cities:0,borders:0,states:0,topo:1,shade:1},air:{rings:1,names:1},zoomRoute:1,density:'all',labelZ:6.5,labOv:0,src:'auto',proxy:0,relay:'https://floght-relay.parkermusselman.workers.dev',relayV:0,view:{lon:-74,lat:40.7,z:8}};
 let S=JSON.parse(JSON.stringify(DEF));
 try{const o=JSON.parse(localStorage.getItem('floght')||'null');if(o)for(const k in DEF){if(o[k]!==undefined)S[k]=(typeof DEF[k]==='object')?Object.assign({},DEF[k],o[k]):o[k]}}catch(e){}
 if(!S.relayV){S.relay=DEF.relay;S.relayV=1}
@@ -466,7 +468,7 @@ function minPop(){return Z<3.5?1e12:Z<4.5?5e6:Z<5.5?2e6:Z<6.5?5e5:Z<7.5?1.5e5:Z<
 function draw(){
  needDraw=false;frame++;
  if(anim){const k=Math.min(1,(performance.now()-anim.t0)/anim.dur),e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2,a=anim.from,t=anim.to;cx=a.cx+(t.cx-a.cx)*e;cy=a.cy+(t.cy-a.cy)*e;Z=a.Z+(t.Z-a.Z)*e;if(k>=1){anim=null;viewChanged();pollSoon()}else setTimeout(dirty,0)}
- if(sel&&!fv){const sp=AC.get(sel),r=sp&&ROUTES.get(sp.call);if(r&&r.s==='ok'&&r.o.lat!=null&&r.d.lat!=null&&routeFit(sp,r))enterFV(sp,r)}
+ if(sel&&!fv&&S.zoomRoute){const sp=AC.get(sel),r=sp&&ROUTES.get(sp.call);if(r&&r.s==='ok'&&r.o.lat!=null&&r.d.lat!=null&&routeFit(sp,r))enterFV(sp,r)}
  const now=Date.now(),sc=scale(),vb=[cx-W/2/sc,cy-H/2/sc,cx+W/2/sc,cy+H/2/sc],P=pal(),F=isDark()?'255,255,255':'0,0,0',col=isColor(),ly=S.layers;
  ctx.setTransform(DPR,0,0,DPR,0,0);
  const MC=mapCols(),hasLand=GEO&&L.land&&L.land.length;
@@ -685,6 +687,7 @@ const ma=$('minAlt');ma.value=S.minAlt;const maV=()=>$('minAltV').textContent=S.
 const DH={all:'All planes: every aircraft gets a full symbol at every zoom.',even:'Even: one symbol per screen cell, biggest/highest first; the rest show as small dots.',major:'Priority: zoomed out (below city level) only airliners, heavies and military; everything shows when zoomed in.'};
 radio('g-dens',[['all','All planes'],['even','Even'],['major','Priority']],()=>S.density,v=>{S.density=v;$('densHint').textContent=DH[v]});$('densHint').textContent=DH[S.density]||'';
 chips('g-labov',[['labOv','Allow overlap']],k=>S[k],(k,v)=>S[k]=v?1:0);
+chips('g-fv',[['zoomRoute','Zoom to route']],k=>S[k],(k,v)=>{S[k]=v?1:0;if(!v&&fv)exitFV()});
 radio('g-labz',[['5','Region'],['6.5','Metro'],['8','City'],['99','Selected only']],()=>String(S.labelZ),v=>S.labelZ=+v);
 chips('g-info',[['call','Callsign'],['type','Type'],['route','Route'],['carrier','Carrier'],['reg','Reg'],['alt','Altitude'],['vs','V/S'],['spd','Speed'],['hdg','Heading'],['sqk','Squawk']],k=>S.info[k],(k,v)=>S.info[k]=v?1:0);
 radio('g-vec',[[0,'Off'],[1,'1 min'],[2,'2 min'],[5,'5 min'],[10,'10 min']],()=>String(S.vecMin),v=>S.vecMin=+v);
@@ -702,7 +705,7 @@ $('relay').value=S.relay||'';$('relaySave').onclick=()=>{S.relay=$('relay').valu
 chips('g-proxy',[['proxy','Proxy fallback']],k=>S[k],(k,v)=>{S[k]=v?1:0;srcDown.clear();tick()});
 radio('g-src',[['auto','Live (auto demo)'],['live','Live only'],['demo','Demo only']],()=>S.src,v=>{S.src=v;AC.clear();sel=null;demoAC=[];mode=v==='demo'?'demo':'offline';tick()});
 
-$('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lines=['build: 1129-1610','online: '+navigator.onLine];out.textContent='testing…';
+$('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lines=['build: 1129-1655','online: '+navigator.onLine];out.textContent='testing…';
  const tests=[['control: github',()=>'https://api.github.com/zen'],['control: adsbdb',()=>'https://api.adsbdb.com/v0/callsign/UAL1'],...SRCS.map(sr=>[sr[0],()=>sr[1](la,lo,20)])];
  for(const[nm,uf]of tests){const url=uf(),t0=performance.now();let r;
   try{const res=await fetch(url,{referrerPolicy:'no-referrer'});r='HTTP '+res.status+' · '+Math.round(performance.now()-t0)+' ms'}
