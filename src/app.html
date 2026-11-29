@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>floght</title>
+<style>
+:root{--bg:#fff;--fg:#000;--dim:rgba(0,0,0,.55);--line:rgba(0,0,0,.18);--panel:#fff}
+[data-theme=dark]{--bg:#000;--fg:#fff;--dim:rgba(255,255,255,.6);--line:rgba(255,255,255,.22);--panel:#000}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:12px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow:hidden;overscroll-behavior:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+button{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--fg);padding:5px 9px;cursor:pointer;border-radius:0}
+button[aria-pressed=true]{background:var(--fg);color:var(--bg)}
+#top{position:fixed;top:0;left:0;right:0;display:flex;align-items:center;gap:8px;padding:8px 10px;pointer-events:none}
+#top>*{pointer-events:auto}
+#brand{font-weight:700;letter-spacing:.2em}
+#status{margin-left:auto;color:var(--dim);background:var(--bg);padding:2px 5px}
+#zoom{position:fixed;right:10px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:4px}
+#zoom button{width:32px;height:32px;padding:0;font-size:16px}
+#card{position:fixed;left:10px;bottom:calc(14px + env(safe-area-inset-bottom));background:var(--bg);border:1px solid var(--fg);padding:8px 10px;min-width:190px;max-width:70vw;display:none;white-space:pre}
+#panel{position:fixed;top:0;right:0;bottom:0;width:min(330px,100vw);background:var(--panel);border-left:1px solid var(--fg);padding:12px 12px 40px;overflow:auto;transform:translateX(101%);transition:transform .18s}
+#panel.open{transform:none}
+#panel h3{margin:16px 0 6px;font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim);border-bottom:1px solid var(--line);padding-bottom:3px}
+#panel h3:first-of-type{margin-top:6px}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+.hint{color:var(--dim);margin:5px 0 0;font-size:11px}
+.row{display:flex;align-items:center;gap:8px;margin:4px 0}
+input[type=range]{flex:1;accent-color:var(--fg)}
+#close{float:right}
+</style>
+</head>
+<body data-theme="dark">
+<canvas id="c"></canvas>
+<div id="top">
+  <span id="brand">FLOGHT</span>
+  <button id="loc" title="Centre on me">◎</button>
+  <span id="status">…</span>
+  <button id="gear" title="Settings">☰</button>
+</div>
+<div id="zoom"><button id="zi">+</button><button id="zo">−</button></div>
+<div id="card"></div>
+<div id="panel">
+  <button id="close">×</button>
+  <h3>Theme</h3><div class="chips" id="g-theme"></div>
+  <h3>Aircraft types</h3><div class="chips" id="g-types"></div>
+  <div class="row"><span>min alt</span><input type="range" id="minAlt" min="0" max="40000" step="1000"><span id="minAltV" style="width:70px;text-align:right"></span></div>
+  <h3>Displayed info</h3><div class="chips" id="g-info"></div>
+  <h3>Vector</h3><div class="chips" id="g-vec"></div>
+  <p class="hint">Leader line = where it will be in N minutes at current speed &amp; track.</p>
+  <h3>Accel / decel</h3><div class="chips" id="g-scheme"></div><div class="chips" id="g-acc" style="margin-top:6px"></div>
+  <p class="hint" id="accHint"></p>
+  <h3>Base map</h3><div class="chips" id="g-layers"></div>
+  <h3>Airspace</h3><div class="chips" id="g-air"></div>
+  <p class="hint">Rings are approximate (large ≈ 30 / 10 nm, medium ≈ 5 nm), not official Class B/C/D boundaries.</p>
+  <h3>Data</h3><div class="chips" id="g-src"></div>
+  <p class="hint" id="srcHint"></p>
+</div>
+<script>
+const GEO=/*__GEO__*/null;
+(()=>{
+'use strict';
+const $=id=>document.getElementById(id);
+const cv=$('c'),ctx=cv.getContext('2d');
+const D2R=Math.PI/180, NM=1852;
+
+/* ---------- settings ---------- */
+const DEF={theme:'dark',
+ types:{heavy:1,airliner:1,mid:1,light:1,heli:1,mil:1,other:1},ground:0,minAlt:0,
+ info:{call:1,type:1,alt:1,spd:1,vs:0,reg:0,hdg:0,sqk:0},
+ vecMin:2,acc:{tip:1,text:1,gap:0,spread:0},
+ layers:{coast:1,water:1,ranges:1,peaks:1,borders:0,states:0},
+ air:{rings:1,names:1},src:'auto',view:{lon:-74,lat:40.7,z:8}};
+let S=JSON.parse(JSON.stringify(DEF));
+try{const o=JSON.parse(localStorage.getItem('floght')||'null');if(o)for(const k in DEF){if(o[k]!==undefined)S[k]=(typeof DEF[k]==='object')?Object.assign({},DEF[k],o[k]):o[k]}}catch(e){}
+const save=()=>{try{localStorage.setItem('floght',JSON.stringify(S))}catch(e){}};
+
+/* ---------- map math ---------- */
+const mx=lon=>(lon+180)/360;
+const my=lat=>{lat=Math.max(-85.05,Math.min(85.05,lat));return .5-Math.log(Math.tan(Math.PI/4+lat*D2R/2))/(2*Math.PI)};
+const lonOf=x=>x*360-180, latOf=y=>Math.atan(Math.sinh(Math.PI*(1-2*y)))/D2R;
+let W=0,H=0,DPR=1,cx=mx(S.view.lon),cy=my(S.view.lat),Z=S.view.z;
+const scale=()=>256*Math.pow(2,Z);
+const mpp=lat=>40075016.686*Math.cos(lat*D2R)/scale();
+function resize(){DPR=Math.min(window.devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;dirty()}
+addEventListener('resize',resize);
+
+/* ---------- geo decode ---------- */
+function dec(arr){return arr.map(e=>{const n=(e.length-2)/2+1,f=new Float64Array(n*2);let x=e[0]/100,y=e[1]/100,mnx=1e9,mxx=-1e9,mny=1e9,mxy=-1e9;
+ for(let i=0;i<n;i++){if(i){x+=e[2*i]/100;y+=e[2*i+1]/100}const X=mx(x),Y=my(y);f[2*i]=X;f[2*i+1]=Y;if(X<mnx)mnx=X;if(X>mxx)mxx=X;if(Y<mny)mny=Y;if(Y>mxy)mxy=Y}
+ return{f,b:[mnx,mny,mxx,mxy]}})}
+const L={};
+if(GEO){for(const k of['coast','lakes','rivers','ranges','borders','states'])L[k]=dec(GEO[k]);
+ L.peaks=GEO.peaks.map(p=>({x:mx(p[0]),y:my(p[1]),n:p[2],e:p[3]}));
+ L.ap=GEO.airports.map(a=>({lon:a[0],lat:a[1],x:mx(a[0]),y:my(a[1]),code:a[2],big:a[3]==2}))}
+
+/* ---------- aircraft ---------- */
+const AC=new Map();let sel=null,mode='demo',lastOk=0,pollErr='';
+const GROUPS=[['heavy','Heavy'],['airliner','Airliner'],['mid','Regional/Biz'],['light','Light'],['heli','Heli'],['mil','Military'],['other','Other']];
+function group(p){if(p.mil)return'mil';switch(p.cat){case'A5':case'A4':return'heavy';case'A3':return'airliner';case'A2':return'mid';case'A1':return'light';case'A7':return'heli';}return'other'}
+function ingest(list,tnow){
+ const seen=new Set();
+ for(const r of list){
+  if(r.lat==null||r.lon==null)continue;
+  const id=r.hex;seen.add(id);
+  let p=AC.get(id);if(!p){p={id,hist:[]};AC.set(id,p)}
+  const t=tnow-(r.seen_pos||0)*1000;
+  p.call=(r.flight||'').trim();p.type=r.t||'';p.reg=r.r||'';p.cat=r.category||'';p.mil=!!((r.dbFlags||0)&1);
+  p.gnd=r.alt_baro==='ground';p.alt=p.gnd?0:(typeof r.alt_baro==='number'?r.alt_baro:(r.alt_geom||0));
+  p.gs=r.gs||0;p.trk=r.track!=null?r.track:(r.true_heading||0);p.vr=r.baro_rate!=null?r.baro_rate:(r.geom_rate||0);p.sqk=r.squawk||'';
+  p.lat=r.lat;p.lon=r.lon;p.t=t;
+  const h=p.hist,last=h[h.length-1];
+  if(!last||t>last.t){h.push({t,lat:r.lat,lon:r.lon,x:mx(r.lon),y:my(r.lat),gs:p.gs});while(h.length&&(t-h[0].t>150000||h.length>30))h.shift()}
+  p.acc=accel(p);
+ }
+ for(const id of AC.keys())if(!seen.has(id))AC.delete(id);
+ if(sel&&!AC.has(sel))sel=null;
+}
+// least-squares slope of ground speed over the last 45 s -> kt/s (null if unknown)
+function accel(p){const h=p.hist.filter(s=>p.t-s.t<=45000);if(h.length<3||h[h.length-1].t-h[0].t<10000)return null;
+ let n=h.length,st=0,sg=0;for(const s of h){st+=s.t/1000;sg+=s.gs}const mt=st/n,mg=sg/n;let nu=0,de=0;
+ for(const s of h){const dt=s.t/1000-mt;nu+=dt*(s.gs-mg);de+=dt*dt}return de?nu/de:null}
+function nowPos(p,now){ // dead-reckon from last report
+ const dt=Math.min((now-p.t)/1000,20),d=p.gs*dt/3600; // nm
+ const lat=p.lat+Math.cos(p.trk*D2R)*d/60,lon=p.lon+Math.sin(p.trk*D2R)*d/(60*Math.cos(p.lat*D2R));
+ return[mx(lon),my(lat),lat]}
+
+/* ---------- live data ---------- */
+const SRC=[['adsb.lol',(la,lo,r)=>`https://api.adsb.lol/v2/point/${la}/${lo}/${r}`],['airplanes.live',(la,lo,r)=>`https://api.airplanes.live/v2/point/${la}/${lo}/${r}`]];
+let pollTimer=null,polling=false;
+async function pollLive(){
+ const lat=latOf(cy),lon=lonOf(cx),r=Math.max(20,Math.min(250,Math.ceil(Math.hypot(W,H)/2*mpp(lat)/NM)));
+ for(const[n,f]of SRC){
+  try{const ac=new AbortController(),to=setTimeout(()=>ac.abort(),8000);
+   const res=await fetch(f(lat.toFixed(3),lon.toFixed(3),r),{signal:ac.signal});clearTimeout(to);
+   if(!res.ok)throw new Error(res.status);const j=await res.json();
+   ingest(j.ac||j.aircraft||[],Date.now());mode='live';lastOk=Date.now();pollErr='';return true}
+  catch(e){pollErr=n+': '+(e.message||e)}}
+ return false}
+async function tick(){
+ if(polling||document.hidden)return;polling=true;
+ try{if(S.src==='demo'){demoStep();mode='demo'}
+  else{const ok=await pollLive();if(!ok){if(S.src==='auto'){if(mode!=='demo'){AC.clear();sel=null}mode='demo';demoStep()}else mode='offline'}}}
+ finally{polling=false;status();dirty()}}
+function startPolling(){clearInterval(pollTimer);tick();pollTimer=setInterval(tick,5000)}
+function pollSoon(){clearTimeout(pollSoon.t);pollSoon.t=setTimeout(tick,700)}
+
+/* ---------- demo traffic (so the display can be judged offline) ---------- */
+const DT=[['B738','A3',430,0],['A320','A3',440,0],['A21N','A3',445,0],['B77W','A5',490,0],['A388','A5',500,0],['E75L','A2',380,0],['CRJ9','A2',360,0],['C172','A1',105,0],['SR22','A1',150,0],['PC12','A1',230,0],['R44','A7',95,0],['EC35','A7',130,0],['F16','A6',420,1],['C17','A5',410,1],['GLF6','A2',470,0]];
+let demoCtr=null,demoAP=[];
+function nearAP(lat,lon,nm){return L.ap.filter(a=>a.big&&Math.hypot((a.lat-lat)*60,(a.lon-lon)*60*Math.cos(lat*D2R))<nm)}
+function spawn(i,c){
+ const t=DT[i%DT.length],hx='d'+i.toString(16).padStart(5,'0'),ang=Math.random()*360,rad=20+Math.random()*100;
+ const o={hex:hx,t:t[0],category:t[1],dbFlags:t[3],flight:(t[3]?'RCH':['UAL','DAL','AAL','JBU','N'+(100+i)][i%5])+(100+i*37),r:'N'+(1000+i)+'D',squawk:String(1200+i*11)};
+ o.lat=c.lat+Math.cos(ang*D2R)*rad/60;o.lon=c.lon+Math.sin(ang*D2R)*rad/(60*Math.cos(c.lat*D2R));
+ o._gs=t[2]*(.85+Math.random()*.3);o.gs=o._gs;o.track=(ang+180+(Math.random()-.5)*80+360)%360;o._tg=o.gs;o._a=0;o.alt_baro=t[1]=='A7'?1500:(t[2]<200?5500:(t[1]=='A1'?4500:20000+Math.random()*20000));o.baro_rate=0;o._mode='cruise';
+ return o}
+let demoAC=[];
+function demoStep(){
+ const lat=latOf(cy),lon=lonOf(cx),fresh=!demoAC.length;
+ if(!demoAC.length||Math.hypot((demoCtr.lat-lat)*60,(demoCtr.lon-lon)*60)>90){demoCtr={lat,lon};demoAP=L.ap?nearAP(lat,lon,90):[];demoAC=[];
+  for(let i=0;i<20;i++)demoAC.push(spawn(i,demoCtr));
+  demoAP.slice(0,3).forEach((a,k)=>{ // one arriver + one departer per big airport
+   const arr=spawn(100+k*2,demoCtr),dep=spawn(101+k*2,demoCtr);arr.t='B738';arr.category='A3';dep.t='A320';dep.category='A3';
+   arr._mode='arr';arr._ap=a;arr.lat=a.lat+0.55;arr.lon=a.lon-0.55;arr.gs=arr._gs=290;arr.alt_baro=9000;
+   dep._mode='dep';dep._ap=a;dep.lat=a.lat;dep.lon=a.lon;dep.gs=dep._gs=20;dep.alt_baro=0;dep.track=Math.random()*360;demoAC.push(arr,dep)})}
+ const dt=5;
+ for(let rep=fresh?6:0;rep>=0;rep--){
+ for(const o of demoAC){
+  if(o._mode==='arr'){const dn=(o._ap.lat-o.lat)*60,de=(o._ap.lon-o.lon)*60*Math.cos(o.lat*D2R),d=Math.hypot(dn,de);
+   o.track=(Math.atan2(de,dn)/D2R+360)%360;o._tg=Math.max(135,Math.min(290,d*9));o.alt_baro=Math.max(0,d*300);o.baro_rate=-700;
+   if(d<1.5){o._mode='dep';o.gs=o._gs=20;o.alt_baro=0;o.baro_rate=0}}
+  else if(o._mode==='dep'){o._tg=o.alt_baro>3000?300:200;o.alt_baro+=Math.min(o.gs>130?1800*dt/60:0,6000);o.baro_rate=o.gs>130?1800:0;
+   if(o.gs>=280&&o.alt_baro>8000){o._mode='cruise';o._tg=440;o.baro_rate=0}}
+  else if(Math.random()<.04){o._tg=o._gs*(.8+Math.random()*.4)}
+  const want=o._tg-o.gs,a=Math.max(-1.1,Math.min(1.1,want/6));o.gs=Math.max(0,o.gs+a*dt);o._a=a;
+  const d=o.gs*dt/3600;o.lat+=Math.cos(o.track*D2R)*d/60;o.lon+=Math.sin(o.track*D2R)*d/(60*Math.cos(o.lat*D2R));
+  if(o._mode==='cruise'){const dl=Math.hypot((o.lat-demoCtr.lat)*60,(o.lon-demoCtr.lon)*60*Math.cos(o.lat*D2R));
+   if(dl>140){const n=spawn(parseInt(o.hex.slice(1),16),demoCtr);Object.assign(o,n,{hex:o.hex})}}
+  o.alt_baro=Math.round(o.alt_baro);
+ }
+ ingest(demoAC.map(o=>({hex:o.hex,t:o.t,r:o.r,flight:o.flight,category:o.category,dbFlags:o.dbFlags,squawk:o.squawk,lat:o.lat,lon:o.lon,gs:o.gs,track:o.track,
+   alt_baro:(o._mode==='dep'&&o.alt_baro===0&&o.gs<60)?'ground':o.alt_baro,baro_rate:o.baro_rate,seen_pos:0})),Date.now()-rep*5000)}
+}
+
+/* ---------- drawing ---------- */
+let needDraw=false;const dirty=()=>{if(!needDraw){needDraw=true;requestAnimationFrame(draw)}};
+const fg=()=>S.theme==='dark'?'255,255,255':'0,0,0', bg=()=>S.theme==='dark'?'#000':'#fff';
+function strokeLines(arr,vb,a,w,dash){
+ if(!arr)return;const sc=scale();ctx.beginPath();
+ for(const l of arr){const b=l.b;if(b[2]<vb[0]||b[0]>vb[2]||b[3]<vb[1]||b[1]>vb[3])continue;
+  const f=l.f;for(let i=0;i<f.length;i+=2){const x=(f[i]-cx)*sc+W/2,y=(f[i+1]-cy)*sc+H/2;i?ctx.lineTo(x,y):ctx.moveTo(x,y)}}
+ ctx.strokeStyle=`rgba(${fg()},${a})`;ctx.lineWidth=w;ctx.setLineDash(dash||[]);ctx.stroke();ctx.setLineDash([])}
+const sx=x=>(x-cx)*scale()+W/2, sy=y=>(y-cy)*scale()+H/2;
+function fmtAlt(p){if(p.gnd)return'GND';return p.alt>=18000?'FL'+String(Math.round(p.alt/100)).padStart(3,'0'):Math.round(p.alt).toLocaleString('en-US')}
+function accSym(a){if(a==null)return'';const m=Math.abs(a);if(m<.25)return'';return(a>0?'▲':'▼').repeat(m>.8?2:1)}
+function vrSym(v){return v>300?'↑':v<-300?'↓':''}
+function draw(){
+ needDraw=false;const now=Date.now(),sc=scale(),vb=[cx-W/2/sc,cy-H/2/sc,cx+W/2/sc,cy+H/2/sc],F=fg();
+ ctx.setTransform(DPR,0,0,DPR,0,0);ctx.fillStyle=bg();ctx.fillRect(0,0,W,H);
+ ctx.font='10px ui-monospace,Menlo,Consolas,monospace';ctx.lineJoin='round';
+ const ly=S.layers;
+ if(GEO){
+  if(ly.states&&Z>=4)strokeLines(L.states,vb,.2,.7,[1,3]);
+  if(ly.borders)strokeLines(L.borders,vb,.4,.8,[3,3]);
+  if(ly.ranges)strokeLines(L.ranges,vb,.28,.8,[6,4]);
+  if(ly.water){strokeLines(L.lakes,vb,.55,.8);if(Z>=3.5)strokeLines(L.rivers,vb,.5,.8)}
+  if(ly.coast)strokeLines(L.coast,vb,.95,1.1);
+  if(ly.peaks&&Z>=4.5){ctx.strokeStyle=`rgba(${F},.7)`;ctx.fillStyle=`rgba(${F},.6)`;ctx.lineWidth=1;
+   for(const p of L.peaks){if(p.x<vb[0]||p.x>vb[2]||p.y<vb[1]||p.y>vb[3])continue;const x=sx(p.x),y=sy(p.y);
+    ctx.beginPath();ctx.moveTo(x,y-4);ctx.lineTo(x+3.5,y+2.5);ctx.lineTo(x-3.5,y+2.5);ctx.closePath();ctx.stroke();
+    if(Z>=6)ctx.fillText(p.n+' '+Math.round(p.e*3.281).toLocaleString('en-US')+'ft',x+6,y+3)}}
+  if(S.air.rings||S.air.names){
+   for(const a of L.ap){if(a.x<vb[0]||a.x>vb[2]||a.y<vb[1]||a.y>vb[3])continue;if(!a.big&&Z<7)continue;if(a.big&&Z<4.5)continue;
+    const x=sx(a.x),y=sy(a.y),ppn=NM/mpp(a.lat);
+    if(S.air.rings){ctx.strokeStyle=`rgba(${F},.55)`;ctx.lineWidth=1;
+     if(a.big){ctx.setLineDash([2,4]);ctx.beginPath();ctx.arc(x,y,30*ppn,0,6.283);ctx.stroke();ctx.setLineDash([]);ctx.beginPath();ctx.arc(x,y,10*ppn,0,6.283);ctx.stroke()}
+     else{ctx.beginPath();ctx.arc(x,y,5*ppn,0,6.283);ctx.stroke()}}
+    ctx.fillStyle=`rgba(${F},.85)`;ctx.fillRect(x-1.5,y-1.5,3,3);
+    if(S.air.names&&Z>=(a.big?5.5:8)){ctx.fillStyle=`rgba(${F},.85)`;ctx.fillText(a.code,x+5,y-4)}}}
+ }
+ // aircraft
+ const T=S.vecMin*60,hits=[];let shown=0;
+ for(const p of AC.values()){
+  if(!S.types[group(p)])continue;if(p.gnd&&!S.ground)continue;if(!p.gnd&&p.alt<S.minAlt)continue;
+  const[wx,wy,lat]=nowPos(p,now);if(wx<vb[0]-.02||wx>vb[2]+.02||wy<vb[1]-.02||wy>vb[3]+.02)continue;
+  const x=sx(wx),y=sy(wy);p.sx=x;p.sy=y;shown++;hits.push(p);
+  const isel=p.id===sel,ux=Math.sin(p.trk*D2R),uy=-Math.cos(p.trk*D2R),ppn=NM/mpp(lat),a=p.acc||0;
+  ctx.strokeStyle=`rgba(${F},1)`;ctx.fillStyle=`rgba(${F},1)`;ctx.lineWidth=1;
+  if(S.acc.spread&&!p.gnd){ // history dots: tight = slowing, wide = speeding up
+   const h=p.hist;for(let i=h.length-2,k=0;i>=0&&k<6;i--,k++){ctx.globalAlpha=1-k*.15;ctx.beginPath();ctx.arc(sx(h[i].x),sy(h[i].y),1.4,0,6.283);ctx.fill()}ctx.globalAlpha=1}
+  if(!p.gnd&&p.gs>20&&S.vecMin>0){
+   const d0=p.gs/3600*T;let d1=d0;
+   if(S.acc.gap&&p.acc!=null){const ae=Math.max(-p.gs*.5/T,Math.min(p.gs*.5/T,a));d1=d0+.5*(ae/3600)*T*T}
+   const ex=x+ux*d1*ppn,ey=y+uy*d1*ppn;
+   ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(ex,ey);ctx.stroke();
+   if(S.acc.gap&&p.acc!=null){const gx=x+ux*d0*ppn,gy=y+uy*d0*ppn;ctx.beginPath();ctx.moveTo(gx-uy*3,gy+ux*3);ctx.lineTo(gx+uy*3,gy-ux*3);ctx.stroke()}
+   if(S.acc.tip&&p.acc!=null&&Math.abs(a)>=.25){const n=Math.abs(a)>.8?2:1;
+    for(let k=0;k<n;k++){const o=k*4;
+     if(a>0){const bx=ex-ux*o,by=ey-uy*o;ctx.beginPath();ctx.moveTo(bx-ux*4-uy*3.5,by-uy*4+ux*3.5);ctx.lineTo(bx,by);ctx.lineTo(bx-ux*4+uy*3.5,by-uy*4-ux*3.5);ctx.stroke()}
+     else{const bx=ex-ux*o,by=ey-uy*o;ctx.beginPath();ctx.moveTo(bx-uy*4,by+ux*4);ctx.lineTo(bx+uy*4,by-ux*4);ctx.stroke()}}}
+  }
+  // glyph
+  const g=group(p),s=g==='heavy'?7:g==='airliner'?6:g==='light'?4.5:5.5;
+  ctx.save();ctx.translate(x,y);ctx.rotate(p.trk*D2R);ctx.beginPath();
+  if(g==='heli'){ctx.moveTo(0,-s);ctx.lineTo(s,0);ctx.lineTo(0,s);ctx.lineTo(-s,0);ctx.closePath()}
+  else if(p.gnd){ctx.rect(-3,-3,6,6)}
+  else{ctx.moveTo(0,-s);ctx.lineTo(s*.75,s);ctx.lineTo(0,s*.55);ctx.lineTo(-s*.75,s);ctx.closePath()}
+  ctx.fillStyle=bg();ctx.fill();ctx.lineWidth=1.3;ctx.strokeStyle=`rgba(${F},1)`;ctx.stroke();
+  if(!(g==='light'||g==='heli'||p.gnd)){ctx.fillStyle=`rgba(${F},1)`;ctx.fill()}
+  if(g==='mil'){ctx.beginPath();ctx.moveTo(-s,s+3);ctx.lineTo(s,s+3);ctx.stroke()}
+  ctx.restore();
+  if(isel){ctx.beginPath();ctx.arc(x,y,12,0,6.283);ctx.lineWidth=1;ctx.stroke()}
+  // label
+  if(Z>=6.5||isel){const I=S.info,l1=[],l2=[];
+   if(I.call)l1.push(p.call||p.id.toUpperCase());if(I.type&&p.type)l1.push(p.type);if(I.reg&&p.reg)l1.push(p.reg);
+   if(I.alt)l2.push(fmtAlt(p)+vrSym(p.vr));if(I.vs)l2.push((p.vr>0?'+':'')+Math.round(p.vr)+'fpm');
+   if(I.spd)l2.push(Math.round(p.gs)+(S.acc.text?accSym(p.acc):''));else if(S.acc.text&&accSym(p.acc))l2.push(accSym(p.acc));
+   if(I.hdg)l2.push(String(Math.round(p.trk)).padStart(3,'0')+'°');if(I.sqk&&p.sqk)l2.push('sq'+p.sqk);
+   const ls=[l1.join(' '),l2.join(' ')].filter(Boolean);ctx.textBaseline='alphabetic';
+   ls.forEach((t,i)=>{const tx=x+11,ty=y-3+i*11;ctx.lineWidth=3;ctx.strokeStyle=bg();ctx.strokeText(t,tx,ty);ctx.fillStyle=`rgba(${F},1)`;ctx.fillText(t,tx,ty)})}
+ }
+ // scale bar
+ {const nmPx=NM/mpp(latOf(cy)),opts=[1,2,5,10,20,50,100,200,500,1000];let n=opts[0];for(const o of opts)if(o*nmPx<=110)n=o;
+  const w=n*nmPx,x0=12,y0=H-16-(sel?0:0);ctx.strokeStyle=`rgba(${F},1)`;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x0,y0-4);ctx.lineTo(x0,y0);ctx.lineTo(x0+w,y0);ctx.lineTo(x0+w,y0-4);ctx.stroke();
+  ctx.fillStyle=`rgba(${F},1)`;ctx.lineWidth=3;ctx.strokeStyle=bg();const tx=n+' nm';ctx.strokeText(tx,x0+w+6,y0);ctx.fillText(tx,x0+w+6,y0);
+  cv._hits=hits;cv._shown=shown;cv._sbY=y0}
+ card();status();
+}
+function card(){const c=$('card'),p=sel&&AC.get(sel);if(!p){c.style.display='none';return}
+ c.style.display='block';c.style.bottom=`calc(${innerHeight-cv._sbY+14}px + env(safe-area-inset-bottom))`;
+ const a=p.acc==null?'—':(p.acc>=0?'+':'')+p.acc.toFixed(2)+' kt/s '+(accSym(p.acc)||'steady');
+ c.textContent=`${p.call||p.id.toUpperCase()}  ${p.type}${p.reg?'  '+p.reg:''}${p.mil?'  MIL':''}\nALT ${fmtAlt(p)}  VS ${Math.round(p.vr)} fpm\nGS  ${Math.round(p.gs)} kt  TRK ${String(Math.round(p.trk)).padStart(3,'0')}°\nACC ${a}\nSQK ${p.sqk||'—'}  CAT ${p.cat||'—'}`}
+function status(){const n=cv._shown||0,el=$('status');
+ el.textContent=mode==='live'?`LIVE · ${n}/${AC.size}`:mode==='demo'?`DEMO · ${n}`:'OFFLINE';
+ $('srcHint').textContent=mode==='live'?'Live ADS-B via adsb.lol / airplanes.live (polled every 5 s).':(pollErr?'Live fetch failed ('+pollErr+') – showing simulated traffic.':'Simulated traffic.')}
+
+/* ---------- interaction ---------- */
+const ptrs=new Map();let moved=0,startPt=null,pinch=0;
+function zoomAt(px,py,nz){nz=Math.max(2.5,Math.min(12,nz));const sc=scale(),wx=cx+(px-W/2)/sc,wy=cy+(py-H/2)/sc;Z=nz;const s2=scale();cx=wx-(px-W/2)/s2;cy=wy-(py-H/2)/s2;clampC();viewChanged()}
+function clampC(){cx=Math.max(0,Math.min(1,cx));cy=Math.max(.02,Math.min(.98,cy))}
+function viewChanged(){S.view={lon:lonOf(cx),lat:latOf(cy),z:Z};save();dirty()}
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});moved=0;startPt={x:e.clientX,y:e.clientY};if(ptrs.size==2){const[a,b]=[...ptrs.values()];pinch=Math.hypot(a.x-b.x,a.y-b.y)}});
+cv.addEventListener('pointermove',e=>{const p=ptrs.get(e.pointerId);if(!p)return;
+ if(ptrs.size==1){const sc=scale();cx-=(e.clientX-p.x)/sc;cy-=(e.clientY-p.y)/sc;clampC();moved+=Math.abs(e.clientX-p.x)+Math.abs(e.clientY-p.y);p.x=e.clientX;p.y=e.clientY;viewChanged()}
+ else if(ptrs.size==2){p.x=e.clientX;p.y=e.clientY;const[a,b]=[...ptrs.values()],d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch){zoomAt((a.x+b.x)/2,(a.y+b.y)/2,Z+Math.log2(d/pinch))}pinch=d;moved=99}});
+const up=e=>{if(!ptrs.has(e.pointerId))return;ptrs.delete(e.pointerId);pinch=0;
+ if(ptrs.size==0){if(moved<6&&startPt){hit(e.clientX,e.clientY)}else pollSoon()}};
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+cv.addEventListener('wheel',e=>{e.preventDefault();zoomAt(e.clientX,e.clientY,Z-e.deltaY*.0018);pollSoon()},{passive:false});
+function hit(px,py){let best=null,bd=18;for(const p of cv._hits||[]){const d=Math.hypot(p.sx-px,p.sy-py);if(d<bd){bd=d;best=p}}sel=best?best.id:null;dirty()}
+$('zi').onclick=()=>{zoomAt(W/2,H/2,Z+1);pollSoon()};$('zo').onclick=()=>{zoomAt(W/2,H/2,Z-1);pollSoon()};
+$('loc').onclick=()=>{try{navigator.geolocation.getCurrentPosition(p=>{cx=mx(p.coords.longitude);cy=my(p.coords.latitude);viewChanged();pollSoon()},()=>{},{timeout:6000})}catch(e){}};
+$('gear').onclick=()=>$('panel').classList.toggle('open');$('close').onclick=()=>$('panel').classList.remove('open');
+
+/* ---------- settings UI ---------- */
+function chips(id,items,get,set,multi){const el=$(id);el.innerHTML='';
+ for(const[k,label]of items){const b=document.createElement('button');b.textContent=label;b.setAttribute('aria-pressed',get(k)?'true':'false');
+  b.onclick=()=>{set(k,!get(k));save();for(const x of el.children)x.setAttribute('aria-pressed',get(x.dataset.k)?'true':'false');dirty();status()};b.dataset.k=k;el.appendChild(b)}}
+function radio(id,items,get,set){const el=$(id);el.innerHTML='';const paint=()=>{for(const x of el.children)x.setAttribute('aria-pressed',String(get()==x.dataset.k))};
+ for(const[k,label]of items){const b=document.createElement('button');b.textContent=label;b.dataset.k=k;b.onclick=()=>{set(k);save();paint();dirty()};el.appendChild(b)}paint()}
+function setTheme(){document.body.dataset.theme=S.theme}
+radio('g-theme',[['light','Light'],['dark','Dark']],()=>S.theme,v=>{S.theme=v;setTheme()});
+chips('g-types',[...GROUPS.map(g=>[g[0],g[1]]),['ground','On ground']],k=>k==='ground'?S.ground:S.types[k],(k,v)=>{k==='ground'?S.ground=v?1:0:S.types[k]=v?1:0});
+const ma=$('minAlt');ma.value=S.minAlt;const maV=()=>$('minAltV').textContent=S.minAlt?S.minAlt.toLocaleString('en-US')+' ft':'off';maV();ma.oninput=()=>{S.minAlt=+ma.value;maV();save();dirty()};
+chips('g-info',[['call','Callsign'],['type','Type'],['reg','Reg'],['alt','Altitude'],['vs','V/S'],['spd','Speed'],['hdg','Heading'],['sqk','Squawk']],k=>S.info[k],(k,v)=>S.info[k]=v?1:0);
+radio('g-vec',[[0,'Off'],[1,'1 min'],[2,'2 min'],[5,'5 min'],[10,'10 min']],()=>String(S.vecMin),v=>S.vecMin=+v);
+const AH={tip:'Tip: open chevrons ›› on the leader = speeding up, a cross-bar | = slowing. Doubled when strong.',text:'Text: ▲ / ▼ after the speed (▲▲ strong).',gap:'Gap: a tick marks where it would be at constant speed; the leader runs past it (accel) or stops short (decel).',spread:'Spread: dots of past positions at fixed intervals; wide spacing = accelerating, bunched = decelerating.'};
+const upHint=()=>$('accHint').textContent=Object.keys(AH).filter(k=>S.acc[k]).map(k=>AH[k]).join('\n')||'No accel/decel marks.';
+const SCHEMES=[['none','None',{tip:0,text:0,gap:0,spread:0}],['tip','Tip + Text',{tip:1,text:1,gap:0,spread:0}],['gap','Gap',{tip:0,text:0,gap:1,spread:0}],['spread','Spread',{tip:0,text:0,gap:0,spread:1}],['all','All',{tip:1,text:1,gap:1,spread:1}]];
+const schemeOf=()=>{const m=SCHEMES.find(x=>Object.keys(x[2]).every(k=>!!x[2][k]===!!S.acc[k]));return m?m[0]:''};
+function paintScheme(){for(const b of $('g-scheme').children)b.setAttribute('aria-pressed',String(b.dataset.k===schemeOf()))}
+function accChips(){chips('g-acc',[['tip','Tip'],['text','Text'],['gap','Gap'],['spread','Spread']],k=>S.acc[k],(k,v)=>{S.acc[k]=v?1:0;upHint();paintScheme()})}
+{const el=$('g-scheme');for(const[k,label,v]of SCHEMES){const b=document.createElement('button');b.textContent=label;b.dataset.k=k;b.onclick=()=>{Object.assign(S.acc,v);save();accChips();upHint();paintScheme();dirty()};el.appendChild(b)}}
+accChips();upHint();paintScheme();
+chips('g-layers',[['coast','Coast'],['water','Rivers & lakes'],['ranges','Mountain ranges'],['peaks','Peaks'],['borders','Country borders'],['states','State lines']],k=>S.layers[k],(k,v)=>S.layers[k]=v?1:0);
+chips('g-air',[['rings','Airspace rings'],['names','Airport codes']],k=>S.air[k],(k,v)=>S.air[k]=v?1:0);
+radio('g-src',[['auto','Live (auto demo)'],['demo','Demo only']],()=>S.src,v=>{S.src=v;if(v==='demo'){AC.clear();sel=null;demoAC=[]}tick()});
+
+/* ---------- go ---------- */
+setTheme();resize();startPolling();setInterval(dirty,500);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});
+})();
+</script>
+</body>
+</html>
