@@ -7,6 +7,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="floght">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href='data:application/manifest+json,{"name":"floght","short_name":"floght","display":"standalone","background_color":"#000000","theme_color":"#000000"}'>
 <title>floght</title>
 <style>
 :root{--bga:rgba(255,255,255,.5);--bg:#fff;--fg:#000;--dim:rgba(0,0,0,.55);--line:rgba(0,0,0,.18);--panel:#fff}
@@ -28,6 +30,7 @@ button[aria-pressed=true]{background:var(--fg);color:var(--bg)}
 #cTxt{margin:0;white-space:pre-wrap;word-break:break-word;font:inherit}
 #card.fv{width:min(52vw,220px);background:var(--bga);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);border-color:var(--line)}
 #card.fv img{max-height:64px}
+#toast{position:fixed;left:calc(10px + env(safe-area-inset-left));right:calc(10px + env(safe-area-inset-right));top:calc(58px + env(safe-area-inset-top));background:var(--bg);border:1px solid var(--fg);padding:8px 10px;display:none;font-size:11px}
 #cX{position:absolute;top:4px;right:4px;padding:0 6px;line-height:18px}
 #panel{position:fixed;top:0;right:0;bottom:0;width:min(330px,100vw);background:var(--panel);border-left:1px solid var(--fg);padding:calc(12px + env(safe-area-inset-top)) 12px 40px;overflow:auto;transform:translateX(101%);transition:transform .18s}
 #panel.open{transform:none}
@@ -50,12 +53,13 @@ input[type=range]{flex:1;accent-color:var(--fg)}
   <button id="gear" title="Settings">☰</button>
 </div>
 <div id="zoom"><button id="zi">+</button><button id="zo">−</button></div>
+<div id="toast"></div>
 <div id="card"><button id="cX">×</button><img id="cImg" alt=""><div id="cCred"></div><pre id="cTxt"></pre></div>
 <div id="panel">
   <button id="close">×</button>
   <h3>Theme</h3><div class="chips" id="g-theme"></div>
   <p class="hint" id="fsHint"></p>
-  <h3>Color planes by</h3><div class="chips" id="g-color"></div>
+  <h3 id="h-color">Color planes by</h3><div class="chips" id="g-color"></div>
   <h3>Aircraft types</h3><div class="chips" id="g-types"></div>
   <p class="hint">Shapes: ▲ filled = jets &amp; airliners · △ outlined = light aircraft · ◆ helicopter · ■ on ground · underline = military. With Color on, shapes are filled with the color.</p>
   <div class="row"><span>min alt</span><input type="range" id="minAlt" min="0" max="40000" step="1000"><span id="minAltV" style="width:70px;text-align:right"></span></div>
@@ -292,7 +296,7 @@ function ramp(t){t=Math.max(0,Math.min(1,t));for(let i=0;i<RAMP.length-1;i++){co
 const lift=c=>isDark()?c.map(v=>v+(255-v)*.3):c, css=c=>`rgb(${c[0]|0},${c[1]|0},${c[2]|0})`;
 const TYPECOL={heavy:[138,63,209],airliner:[27,114,201],mid:[31,157,85],light:[199,154,0],heli:[209,72,15],mil:[192,23,60],other:[120,120,120]};
 const UP=[27,114,201],DOWN=[209,72,15],FLAT=[120,120,120];
-function planeColor(p){switch(S.colorBy){
+function planeColor(p){if(!isColor())return null;switch(S.colorBy){
  case'alt':return css(lift(p.gnd?FLAT:ramp(p.alt/45000)));
  case'spd':return css(lift(ramp(p.gs/550)));
  case'type':return css(lift(TYPECOL[group(p)]));
@@ -427,7 +431,7 @@ function draw(){
  legend(P);card();status();
  if(wanted.size||routeActive)setTimeout(dirty,400);
 }
-function legend(P){const cb=S.colorBy;if(cb==='none')return;const x=12,y=64;ctx.font='10px ui-monospace,Menlo,Consolas,monospace';
+function legend(P){const cb=S.colorBy;if(cb==='none'||!isColor())return;const x=12,y=64;ctx.font='10px ui-monospace,Menlo,Consolas,monospace';
  const row=(i,c,t)=>{ctx.fillStyle=c;ctx.fillRect(x,y+i*13,9,9);ctx.lineWidth=.8;ctx.strokeStyle=P.text;ctx.strokeRect(x,y+i*13,9,9);halo(t,x+14,y+i*13+8,P)};
  if(cb==='alt'||cb==='spd'){const g=ctx.createLinearGradient(x,0,x+110,0);for(const[s,c]of RAMP)g.addColorStop(s,css(lift(c)));ctx.fillStyle=g;ctx.fillRect(x,y,110,8);ctx.strokeStyle=P.text;ctx.lineWidth=.8;ctx.strokeRect(x,y,110,8);
   halo(cb==='alt'?'0':'0 kt',x,y+20,P);const r=cb==='alt'?'45k ft':'550 kt',w=ctx.measureText(r).width;halo(r,x+110-w,y+20,P)}
@@ -504,8 +508,12 @@ $('loc').onclick=()=>{try{navigator.geolocation.getCurrentPosition(p=>{cx=mx(p.c
 $('gear').onclick=()=>$('panel').classList.toggle('open');$('close').onclick=()=>$('panel').classList.remove('open');
 // full screen
 const de=document.documentElement,reqFs=de.requestFullscreen||de.webkitRequestFullscreen,exitFs=document.exitFullscreen||document.webkitExitFullscreen;
-if(!reqFs){$('fs').style.display='none';$('fsHint').textContent='Full screen: on iPhone use Share → Add to Home Screen, then open floght from the icon.'}
-$('fs').onclick=()=>{try{const on=document.fullscreenElement||document.webkitFullscreenElement;const r=on?exitFs.call(document):reqFs.call(de);r&&r.catch&&r.catch(()=>{})}catch(e){}};
+const standalone=!!(navigator.standalone||(window.matchMedia&&matchMedia('(display-mode: standalone)').matches));
+function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',8000)}
+if(standalone)$('fs').style.display='none';
+if(!reqFs)$('fsHint').textContent='Full screen on iPhone: browsers (Chrome, Safari) can\'t do it from a web page. In Safari tap Share → Add to Home Screen, then open floght from its icon.';
+$('fs').onclick=()=>{if(!reqFs){toast('iPhone browsers don\'t allow full screen for web pages. In Safari: Share → Add to Home Screen, then open floght from the icon for a full-screen app.');return}
+ try{const on=document.fullscreenElement||document.webkitFullscreenElement;const r=on?exitFs.call(document):reqFs.call(de);r&&r.catch&&r.catch(()=>toast('Full screen was refused by this browser.'))}catch(e){toast('Full screen is not available here.')}};
 const fsIcon=()=>{$('fs').textContent=(document.fullscreenElement||document.webkitFullscreenElement)?'✕':'⛶'};
 document.addEventListener('fullscreenchange',()=>{fsIcon();resize()});document.addEventListener('webkitfullscreenchange',()=>{fsIcon();resize()});
 
@@ -515,7 +523,7 @@ function chips(id,items,get,set){const el=$(id);el.innerHTML='';
   b.onclick=()=>{set(k,!get(k));save();for(const x of el.children)x.setAttribute('aria-pressed',get(x.dataset.k)?'true':'false');dirty();status()};b.dataset.k=k;el.appendChild(b)}}
 function radio(id,items,get,set){const el=$(id);el.innerHTML='';const paint=()=>{for(const x of el.children)x.setAttribute('aria-pressed',String(get()==x.dataset.k))};
  for(const[k,label]of items){const b=document.createElement('button');b.textContent=label;b.dataset.k=k;b.onclick=()=>{set(k);save();paint();dirty()};el.appendChild(b)}paint();return paint}
-function setTheme(){document.body.dataset.theme=isDark()?'dark':'light'}
+function setTheme(){document.body.dataset.theme=isDark()?'dark':'light';for(const id of['h-color','g-color'])$(id).style.display=isColor()?'':'none'}
 let paintColor;
 radio('g-theme',[['light','Light'],['dark','Dark'],['color','Color']],()=>S.theme,v=>{S.theme=v;setTheme();if(v==='color'&&S.colorBy==='none'){S.colorBy='alt';paintColor&&paintColor()}});
 paintColor=radio('g-color',[['none','None'],['alt','Altitude'],['spd','Speed'],['type','Type'],['vs','Climb/desc'],['acc','Accel']],()=>S.colorBy,v=>S.colorBy=v);
