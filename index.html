@@ -172,8 +172,19 @@ function wantRoute(p){const c=p.call;if(mode!=='live'||!c||!routable(c))return;c
   if(!fr||!fr.origin||!fr.destination){ROUTES.set(c,{s:'none'});return}
   const f=a=>({iata:a.iata_code||'',icao:a.icao_code||'',name:a.name||'',city:a.municipality||'',lat:typeof a.latitude==='number'?a.latitude:null,lon:typeof a.longitude==='number'?a.longitude:null});
   ROUTES.set(c,{s:'ok',o:f(fr.origin),d:f(fr.destination),al:(fr.airline&&fr.airline.name)||''})}).catch(()=>ROUTES.set(c,{s:'err',t:Date.now()})).finally(()=>{routeActive--;dirty()})}
-const carrierOf=p=>{const r=ROUTES.get(p.call);return(r&&r.s==='ok'&&r.al)||(p.raw&&p.raw.ownOp)||''};
-const routeStr=p=>{const r=ROUTES.get(p.call);return r&&r.s==='ok'?(r.o.iata||r.o.icao)+'›'+(r.d.iata||r.d.icao):''};
+const REG={EDV:'Delta Connection',ENY:'American Eagle',PDT:'American Eagle',JIA:'American Eagle',ASH:'United Express',QXE:'Alaska (Horizon)',RPA:'for Delta / United / American',SKW:'for Delta / United / American / Alaska',GJS:'for United / Delta',CPZ:'for Delta / American',AWI:'United Express'};
+const carrierOf=p=>{const r=ROUTES.get(p.call),al=(r&&r.s==='ok'&&r.al)||(p.raw&&p.raw.ownOp)||'',rg=REG[(p.call||'').slice(0,3)];return al&&rg?al+' · '+rg:al||rg||''};
+// adsbdb routes are per callsign and often stale; check the plane actually fits the path
+function routeFit(p,r){if(!r||r.s!=='ok'||r.o.lat==null||r.d.lat==null||p.lat==null)return true;if(p.gnd)return true;
+ const R=3440.065,dOD=hav(r.o.lat,r.o.lon,r.d.lat,r.d.lon),dO=hav(r.o.lat,r.o.lon,p.lat,p.lon),dD=hav(p.lat,p.lon,r.d.lat,r.d.lon);
+ if(dOD<1)return false;
+ const b=(a1,o1,a2,o2)=>{const f1=a1*D2R,f2=a2*D2R,dl=(o2-o1)*D2R;return Math.atan2(Math.sin(dl)*Math.cos(f2),Math.cos(f1)*Math.sin(f2)-Math.sin(f1)*Math.cos(f2)*Math.cos(dl))};
+ const xt=Math.abs(Math.asin(Math.sin(dO/R)*Math.sin(b(r.o.lat,r.o.lon,p.lat,p.lon)-b(r.o.lat,r.o.lon,r.d.lat,r.d.lon)))*R);
+ if(dO+dD>dOD*1.25+80)return false;if(xt>Math.max(80,dOD*.2))return false;
+ if(dD>40&&dO>40&&p.gs>80){let df=Math.abs(((b(p.lat,p.lon,r.d.lat,r.d.lon)/D2R-p.trk)%360+540)%360-180);if(df>100)return false}
+ return true}
+const routeOk=p=>{const r=ROUTES.get(p.call);return r&&r.s==='ok'&&routeFit(p,r)};
+const routeStr=p=>{const r=ROUTES.get(p.call);return r&&r.s==='ok'&&routeFit(p,r)?(r.o.iata||r.o.icao)+'›'+(r.d.iata||r.d.icao):''};
 
 /* ---------- photos: aircraft (planespotters.net) and airfields (Wikipedia) ---------- */
 const PH=new Map(),WK=new Map();
@@ -363,7 +374,7 @@ function minPop(){return Z<3.5?1e12:Z<4.5?5e6:Z<5.5?2e6:Z<6.5?5e5:Z<7.5?1.5e5:Z<
 function draw(){
  needDraw=false;frame++;
  if(anim){const k=Math.min(1,(performance.now()-anim.t0)/anim.dur),e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2,a=anim.from,t=anim.to;cx=a.cx+(t.cx-a.cx)*e;cy=a.cy+(t.cy-a.cy)*e;Z=a.Z+(t.Z-a.Z)*e;if(k>=1){anim=null;viewChanged();pollSoon()}else setTimeout(dirty,0)}
- if(sel&&!fv){const sp=AC.get(sel),r=sp&&ROUTES.get(sp.call);if(r&&r.s==='ok'&&r.o.lat!=null&&r.d.lat!=null)enterFV(sp,r)}
+ if(sel&&!fv){const sp=AC.get(sel),r=sp&&ROUTES.get(sp.call);if(r&&r.s==='ok'&&r.o.lat!=null&&r.d.lat!=null&&routeFit(sp,r))enterFV(sp,r)}
  const now=Date.now(),sc=scale(),vb=[cx-W/2/sc,cy-H/2/sc,cx+W/2/sc,cy+H/2/sc],P=pal(),F=isDark()?'255,255,255':'0,0,0',col=isColor(),ly=S.layers;
  ctx.setTransform(DPR,0,0,DPR,0,0);
  ctx.fillStyle=col?(ly.topo?'#bfe0f0':'#f3efe6'):bg();ctx.fillRect(0,0,W,H);
@@ -401,11 +412,19 @@ function draw(){
  if(fv)drawFV(P,now);
  // aircraft
  const T=S.vecMin*60,hits=[];let shown=0;
- for(const p of AC.values()){
+ // declutter: priority order (selected, big jets, high) and a screen grid so density stays even when zoomed out
+ const vis=[];for(const p of AC.values()){
   if(fv&&p.id!==fv.id)continue;
   if(!S.types[group(p)])continue;if(p.gnd&&!S.ground)continue;if(!p.gnd&&p.alt<S.minAlt)continue;
   const[wx,wy,lat]=nowPos(p,now);if(wx<vb[0]-.02||wx>vb[2]+.02||wy<vb[1]-.02||wy>vb[3]+.02)continue;
-  const x=sx(wx),y=sy(wy);p.sx=x;p.sy=y;shown++;hits.push(p);p.lb=null;
+  const g=group(p);vis.push({p,x:sx(wx),y:sy(wy),lat,k:(p.id===sel?1e7:0)+(g==='heavy'?3e5:g==='airliner'?2e5:g==='mil'?1.5e5:0)+(p.gnd?0:p.alt)})}
+ vis.sort((a,b)=>b.k-a.k);
+ const CS=22,occ=new Set(),cell=(x,y)=>Math.floor(x/CS)+','+Math.floor(y/CS),LC=12,locc=new Set();
+ const lfree=b=>{for(let gx=Math.floor(b[0]/LC);gx<=Math.floor(b[2]/LC);gx++)for(let gy=Math.floor(b[1]/LC);gy<=Math.floor(b[3]/LC);gy++)if(locc.has(gx+','+gy))return false;return true};
+ const ltake=b=>{for(let gx=Math.floor(b[0]/LC);gx<=Math.floor(b[2]/LC);gx++)for(let gy=Math.floor(b[1]/LC);gy<=Math.floor(b[3]/LC);gy++)locc.add(gx+','+gy)};
+ for(const{p,x,y,lat}of vis){
+  p.sx=x;p.sy=y;shown++;hits.push(p);p.lb=null;
+  {const c=cell(x,y);if(occ.has(c)&&p.id!==sel){ctx.fillStyle=planeColor(p)||`rgb(${F})`;ctx.globalAlpha=.55;ctx.beginPath();ctx.arc(x,y,1.6,0,6.283);ctx.fill();ctx.globalAlpha=1;continue}occ.add(c);ltake([x-7,y-7,x+7,y+7])}
   if((S.info.route||p.id===sel)&&(Z>=6.5||p.id===sel))wantRoute(p);
   const isel=p.id===sel,ux=Math.sin(p.trk*D2R),uy=-Math.cos(p.trk*D2R),ppn=NM/mpp(lat),a=p.acc||0,pc=planeColor(p),ink=pc||`rgb(${F})`;
   ctx.strokeStyle=ink;ctx.fillStyle=ink;ctx.lineWidth=1;
@@ -432,15 +451,16 @@ function draw(){
   if(g==='mil'){ctx.beginPath();ctx.moveTo(-s,s+3);ctx.lineTo(s,s+3);ctx.stroke()}
   ctx.restore();
   if(isel){ctx.beginPath();ctx.arc(x,y,12,0,6.283);ctx.lineWidth=1;ctx.strokeStyle=P.text;ctx.stroke()}
-  if(Z>=6.5||isel){const I=S.info,l1=[],l2=[];
+  if(Z>=5||isel){const I=S.info,l1=[],l2=[];
    if(I.call)l1.push(p.call||p.id.toUpperCase());if(I.type&&p.type)l1.push(p.type);if(I.reg&&p.reg)l1.push(p.reg);
    if(I.carrier){const c=carrierOf(p);if(c)l1.push(c)}
    if(I.route){const r=routeStr(p);if(r)l1.push(r)}
    if(I.alt)l2.push(fmtAlt(p)+vrSym(p.vr));if(I.vs)l2.push((p.vr>0?'+':'')+Math.round(p.vr)+'fpm');
    if(I.spd)l2.push(Math.round(p.gs)+(S.acc.text?accSym(p.acc):''));else if(S.acc.text&&accSym(p.acc))l2.push(accSym(p.acc));
    if(I.hdg)l2.push(String(Math.round(p.trk)).padStart(3,'0')+'°');if(I.sqk&&p.sqk)l2.push('sq'+p.sqk);
-   const ls=[l1.join(' '),l2.join(' ')].filter(Boolean);ls.forEach((t,i)=>halo(t,x+11,y-3+i*11,P));
-   if(ls.length)p.lb=[x+8,y-13,x+14+Math.max(...ls.map(t=>ctx.measureText(t).width)),y-3+(ls.length-1)*11+4]}
+   const ls=[l1.join(' '),l2.join(' ')].filter(Boolean);
+   if(ls.length){const b=[x+8,y-13,x+14+Math.max(...ls.map(t=>ctx.measureText(t).width)),y-3+(ls.length-1)*11+4];
+    if(isel||lfree(b)){ltake(b);ls.forEach((t,i)=>halo(t,x+11,y-3+i*11,P));p.lb=b}}}
  }
  // scale bar
  {const nmPx=NM/mpp(latOf(cy)),opts=[1,2,5,10,20,50,100,200,500,1000];let n=opts[0];for(const o of opts)if(o*nmPx<=110)n=o;
@@ -467,7 +487,8 @@ function card(){const c=$('card'),ap=selAP,p=!ap&&sel&&AC.get(sel);if(!p&&!ap){c
   else if(ap.wiki&&w&&w.s==='pend')ln.push('','loading photo…')}
  else{const r=p.raw||{},n0=v=>typeof v==='number'?Math.round(v).toLocaleString('en-US'):v,rt=ROUTES.get(p.call),ph=PH.get(p.id);
   ln.push((p.call||p.id.toUpperCase())+(p.mil?'  [MIL]':''));add('CARR',carrierOf(p));
-  if(rt&&rt.s==='ok'){add('ROUTE',(rt.o.iata||rt.o.icao)+' → '+(rt.d.iata||rt.d.icao));if(!fv){add('FROM',(rt.o.name||'')+(rt.o.city?', '+rt.o.city:''));add('TO',(rt.d.name||'')+(rt.d.city?', '+rt.d.city:''))}
+  if(rt&&rt.s==='ok'&&!routeFit(p,rt))add('ROUTE','unknown (listed '+(rt.o.iata||rt.o.icao)+' → '+(rt.d.iata||rt.d.icao)+', but the plane is off that path)');
+  else if(rt&&rt.s==='ok'){add('ROUTE',(rt.o.iata||rt.o.icao)+' → '+(rt.d.iata||rt.d.icao));if(!fv){add('FROM',(rt.o.name||'')+(rt.o.city?', '+rt.o.city:''));add('TO',(rt.d.name||'')+(rt.d.city?', '+rt.d.city:''))}
    if(rt.o.lat!=null&&rt.d.lat!=null){const tot=hav(rt.o.lat,rt.o.lon,rt.d.lat,rt.d.lon),fl=hav(rt.o.lat,rt.o.lon,p.lat,p.lon),left=hav(p.lat,p.lon,rt.d.lat,rt.d.lon),nn=v=>Math.round(v).toLocaleString('en-US');
     add('DIST',nn(tot)+' nm / '+nn(tot*1.15078)+' mi');add('FLOWN',nn(fl)+' nm · '+Math.max(0,Math.min(100,Math.round(fl/(fl+left)*100)))+'%');
     add('LEFT',nn(left)+' nm'+(p.gs>100?' · ~'+Math.floor(left/p.gs)+'h '+String(Math.round((left/p.gs%1)*60)).padStart(2,'0')+'m':''))}}
@@ -563,7 +584,7 @@ $('relay').value=S.relay||'';$('relaySave').onclick=()=>{S.relay=$('relay').valu
 chips('g-proxy',[['proxy','Proxy fallback']],k=>S[k],(k,v)=>{S[k]=v?1:0;srcDown.clear();tick()});
 radio('g-src',[['auto','Live (auto demo)'],['live','Live only'],['demo','Demo only']],()=>S.src,v=>{S.src=v;AC.clear();sel=null;demoAC=[];mode=v==='demo'?'demo':'offline';tick()});
 
-$('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lines=['build: 1129-1515','online: '+navigator.onLine];out.textContent='testing…';
+$('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lines=['build: 1129-1525','online: '+navigator.onLine];out.textContent='testing…';
  const tests=[['control: github',()=>'https://api.github.com/zen'],['control: adsbdb',()=>'https://api.adsbdb.com/v0/callsign/UAL1'],...SRCS.map(sr=>[sr[0],()=>sr[1](la,lo,20)])];
  for(const[nm,uf]of tests){const url=uf(),t0=performance.now();let r;
   try{const res=await fetch(url,{referrerPolicy:'no-referrer'});r='HTTP '+res.status+' · '+Math.round(performance.now()-t0)+' ms'}
