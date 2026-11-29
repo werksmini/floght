@@ -69,6 +69,7 @@ input[type=range]{flex:1;accent-color:var(--fg)}
 <div id="sky"><canvas id="skyC"></canvas><video id="skyV" playsinline muted autoplay></video>
  <div id="skyTop"><button id="skyX">×</button><span class="chips" id="g-skym"></span><button id="skyFreeze">Freeze</button></div>
  <div id="skyBot"><div id="skyInfo"></div><div class="chips"><button id="skyFovM">FOV −</button><button id="skyFovP">FOV +</button><button id="skyRe">Reset align</button></div>
+  <div class="chips" id="g-skyr"></div><div class="chips" id="g-skys"></div>
   <div class="skyHint">Hold the phone up toward the sky. If labels sit off their planes, drag to nudge the alignment, or change FOV until the grid matches what you see.</div></div></div>
 <div id="toast"></div>
 <div id="card"><button id="cX">×</button><img id="cImg" alt=""><div id="cCred"></div><pre id="cTxt"></pre></div>
@@ -119,7 +120,7 @@ const DEF={theme:'dark',colorBy:'none',
  types:{heavy:1,airliner:1,mid:1,light:1,heli:1,mil:1,other:1},ground:0,minAlt:0,
  info:{call:1,type:1,route:0,carrier:0,alt:1,spd:1,vs:0,reg:0,hdg:0,sqk:0},
  vecMin:2,acc:{tip:1,text:1,gap:0,spread:0},
- layers:{vec:1,roads:1,coast:1,water:1,ranges:1,peaks:1,cities:0,borders:0,states:0,topo:1,shade:1},air:{rings:1,names:1,small:1},zoomRoute:1,skyMode:'wire',skyFov:45,density:'all',labelZ:6.5,labOv:0,src:'auto',proxy:0,relay:'https://floght-relay.parkermusselman.workers.dev',relayV:0,view:{lon:-74,lat:40.7,z:8}};
+ layers:{vec:1,roads:1,coast:1,water:1,ranges:1,peaks:1,cities:0,borders:0,states:0,topo:1,shade:1},air:{rings:1,names:1,small:1},zoomRoute:1,skyMode:'wire',skyFov:45,skyRange:50,skySmooth:2,density:'all',labelZ:6.5,labOv:0,src:'auto',proxy:0,relay:'https://floght-relay.parkermusselman.workers.dev',relayV:0,view:{lon:-74,lat:40.7,z:8}};
 let S=JSON.parse(JSON.stringify(DEF));
 try{const o=JSON.parse(localStorage.getItem('floght')||'null');if(o)for(const k in DEF){if(o[k]!==undefined)S[k]=(typeof DEF[k]==='object')?Object.assign({},DEF[k],o[k]):o[k]}}catch(e){}
 if(!S.relayV){S.relay=DEF.relay;S.relayV=1}
@@ -249,7 +250,7 @@ async function fetchAny(mk){const now=Date.now(),errs=[],ord=SRCS.map((_,i)=>i).
 let tileIx=0,tileN=0,maxAge=60000;
 async function pollLive(){
  const lat=latOf(cy),lon=lonOf(cx),m=mpp(lat)/NM,hw=W/2*m,hh=H/2*m,pts=[];
- if(SKY.on&&SKY.lat!=null)pts.push([SKY.lat,SKY.lon,60]);
+ if(SKY.on&&SKY.lat!=null)pts.push([SKY.lat,SKY.lon,Math.ceil(S.skyRange*.869)+5]);
  else if(Math.hypot(hw,hh)<=250)pts.push([lat,lon,Math.max(20,Math.ceil(Math.hypot(hw,hh)))]);
  else{const nx=Math.min(5,Math.ceil(2*hw/353)),ny=Math.min(4,Math.ceil(2*hh/353));
   for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){const dx=-hw+(i+.5)*2*hw/nx,dy=hh-(j+.5)*2*hh/ny;pts.push([lat+dy/60,lon+dx/(60*Math.cos(lat*D2R)),Math.min(250,Math.ceil(Math.hypot(hw/nx,hh/ny)))])}}
@@ -670,9 +671,16 @@ function clearSel(){sel=null;selAP=null;exitFV();dirty();pollSoon()}
 const sk=$('sky'),skc=$('skyC'),skx=skc.getContext('2d'),vid=$('skyV'),edgeC=document.createElement('canvas'),edgeX=edgeC.getContext('2d',{willReadFrequently:true});
 const outC=document.createElement('canvas'),outX=outC.getContext('2d');
 function skyOrient(e){if(e.alpha==null)return;SKY.sensor=true;SKY.manual=false;SKY.alpha=e.alpha;SKY.beta=e.beta;SKY.gamma=e.gamma;
- if(e.webkitCompassHeading!=null&&e.webkitCompassAccuracy!==-1){const o=(e.webkitCompassHeading+e.alpha)%360;SKY.cOff=SKY.cOff==null?o:SKY.cOff+(((o-SKY.cOff+540)%360)-180)*.05}
+ if(e.webkitCompassHeading!=null&&e.webkitCompassAccuracy!==-1){const o=(e.webkitCompassHeading+e.alpha)%360;SKY.cOff=SKY.cOff==null?o:SKY.cOff+(((o-SKY.cOff+540)%360)-180)*.02}
  else if(e.absolute)SKY.cOff=0}
 // device->earth (ENU) rotation, W3C DeviceOrientation convention: R = Rz(a) Rx(b) Ry(g)
+const m2q=R=>{const t=R[0][0]+R[1][1]+R[2][2];let w,x,y,z;
+ if(t>0){const s=Math.sqrt(t+1)*2;w=.25*s;x=(R[2][1]-R[1][2])/s;y=(R[0][2]-R[2][0])/s;z=(R[1][0]-R[0][1])/s}
+ else if(R[0][0]>R[1][1]&&R[0][0]>R[2][2]){const s=Math.sqrt(1+R[0][0]-R[1][1]-R[2][2])*2;w=(R[2][1]-R[1][2])/s;x=.25*s;y=(R[0][1]+R[1][0])/s;z=(R[0][2]+R[2][0])/s}
+ else if(R[1][1]>R[2][2]){const s=Math.sqrt(1+R[1][1]-R[0][0]-R[2][2])*2;w=(R[0][2]-R[2][0])/s;x=(R[0][1]+R[1][0])/s;y=.25*s;z=(R[1][2]+R[2][1])/s}
+ else{const s=Math.sqrt(1+R[2][2]-R[0][0]-R[1][1])*2;w=(R[1][0]-R[0][1])/s;x=(R[0][2]+R[2][0])/s;y=(R[1][2]+R[2][1])/s;z=.25*s}return[w,x,y,z]};
+const q2m=([w,x,y,z])=>[[1-2*(y*y+z*z),2*(x*y-w*z),2*(x*z+w*y)],[2*(x*y+w*z),1-2*(x*x+z*z),2*(y*z-w*x)],[2*(x*z-w*y),2*(y*z+w*x),1-2*(x*x+y*y)]];
+function qlerp(a,b,k){let d=a[0]*b[0]+a[1]*b[1]+a[2]*b[2]+a[3]*b[3];const sg=d<0?-1:1;const o=a.map((v,i)=>v+(b[i]*sg-v)*k),n=Math.hypot(...o);return o.map(v=>v/n)}
 function skyR(){const a=((SKY.alpha-(SKY.cOff||0))+SKY.yawN*-1)*D2R,b=SKY.beta*D2R,g=SKY.gamma*D2R;
  const ca=Math.cos(a),sa=Math.sin(a),cb=Math.cos(b),sb=Math.sin(b),cg=Math.cos(g),sg=Math.sin(g);
  return[[ca*cg-sa*sb*sg,-cb*sa,ca*sg+cg*sa*sb],[cg*sa+ca*sb*sg,ca*cb,sa*sg-ca*cg*sb],[-cb*sg,sb,cb*cg]]}
@@ -714,7 +722,9 @@ function skyDraw(){if(!SKY.on)return;SKY.raf=requestAnimationFrame(skyDraw);
   // the camera's real field of view follows the image width (cover-fit)
  }
  x.font='10px ui-monospace,Menlo,Consolas,monospace';x.lineJoin='round';
- if(SKY.sensor&&!SKY.manual&&SKY.alpha!=null)SKY.Rc=skyR();const AIM=skyAim();
+ if(fr&&fr.q)SKY.Rc=q2m(fr.q);
+ else if(SKY.sensor&&!SKY.manual&&SKY.alpha!=null){const qt=m2q(skyR()),tn=performance.now(),dt=Math.min(.2,(tn-(SKY.lt||tn))/1000);SKY.lt=tn;
+  const tau=[0,.08,.22,.5][S.skySmooth||2];SKY.q=SKY.q?qlerp(SKY.q,qt,tau?1-Math.exp(-dt/tau):1):qt;SKY.Rc=q2m(SKY.q)}const AIM=skyAim();
  const P2=(az,el)=>skyProj(enu(az,el),Wd,Hd);
  // sky grid: elevation rings every 10°, azimuth spokes every 15°, horizon solid
  x.strokeStyle='rgba(255,255,255,.22)';x.lineWidth=1;
@@ -727,22 +737,24 @@ function skyDraw(){if(!SKY.on)return;SKY.raf=requestAnimationFrame(skyDraw);
    halo2(lab||String(az),q[0]-(lab?4:7),q[1]+22,lab?'#fff':'rgba(255,255,255,.6)',lab?'bold 13px ui-monospace,Menlo,monospace':null)}}
  // planes
  SKY.hits=[];const list=[];
- if(SKY.lat!=null)for(const p of AC.values()){if(!S.types[group(p)])continue;if(p.gnd&&!S.ground)continue;const L2=planeLook(p,now);if(L2.dist>110000||L2.el<-2)continue;list.push([p,L2])}
+ if(SKY.lat!=null)for(const p of AC.values()){if(!S.types[group(p)])continue;if(p.gnd&&!S.ground)continue;const L2=planeLook(p,now);if(L2.dist>S.skyRange*1609.34||L2.el<-.3)continue;list.push([p,L2])}
  list.sort((a,b)=>b[1].dist-a[1].dist);
  const edge=[];
  for(const[p,L2]of list){const q=P2(L2.az,L2.el);const nm=L2.dist/1852,isel=p.id===sel;
-  if(!q||q[0]<-10||q[0]>Wd+10||q[1]<-10||q[1]>Hd+10){if(nm<30)edge.push([p,L2]);continue}
+  if(!q||q[0]<-10||q[0]>Wd+10||q[1]<-10||q[1]>Hd+10){if(L2.dist<S.skyRange*1609.34*.5)edge.push([p,L2]);continue}
   // motion: where it'll be in 60 s
   const tr=p.trk*D2R,d60=p.gs*1852/60,la2=L2.lat+Math.cos(tr)*d60/111320,lo2=L2.lon+Math.sin(tr)*d60/(111320*Math.cos(L2.lat*D2R));
   const L3=planeLook({...p,lat:la2,lon:lo2,t:now,gs:0,alt:p.alt+(p.vr||0)},now),q2=P2(L3.az,L3.el);
-  const sz=Math.max(4,Math.min(16,90/Math.max(1,nm)));x.strokeStyle=isel?'#ffd400':'#fff';x.fillStyle=x.strokeStyle;x.lineWidth=isel?2:1.3;
-  if(q2){x.beginPath();x.moveTo(q[0],q[1]);x.lineTo(q2[0],q2[1]);x.globalAlpha=.6;x.stroke();x.globalAlpha=1}
-  x.beginPath();x.arc(q[0],q[1],sz,0,6.283);x.stroke();x.beginPath();x.arc(q[0],q[1],1.8,0,6.283);x.fill();
-  const t1=(p.call||p.id.toUpperCase())+(p.type?' '+p.type:''),rs=routeStr(p),t2=fmtAlt(p)+' · '+nm.toFixed(1)+' nm'+(rs?' · '+rs:'');
-  x.font='bold 11px ui-monospace,Menlo,monospace';const lw=Math.max(x.measureText(t1).width,x.measureText(t2).width*.9);x.font='10px ui-monospace,Menlo,Consolas,monospace';
+  const mi=L2.dist/1609.34,near=Math.max(0,1-mi/S.skyRange),sz=Math.max(3.5,Math.min(30,44/Math.sqrt(Math.max(.5,mi)))),fa=.4+.6*Math.min(1,near*1.6);
+  x.globalAlpha=isel?1:fa;x.strokeStyle=isel?'#ffd400':'#fff';x.fillStyle=x.strokeStyle;x.lineWidth=isel?2.2:Math.max(1,sz/8);
+  if(q2){x.beginPath();x.moveTo(q[0],q[1]);x.lineTo(q2[0],q2[1]);const ga=x.globalAlpha;x.globalAlpha=ga*.6;x.stroke();x.globalAlpha=ga}
+  x.beginPath();x.arc(q[0],q[1],sz,0,6.283);x.stroke();if(mi<5){x.beginPath();x.arc(q[0],q[1],sz+4,0,6.283);x.lineWidth=1;x.stroke()}x.beginPath();x.arc(q[0],q[1],Math.max(1.5,sz/7),0,6.283);x.fill();
+  const fs=mi<5?13:mi<15?11:10,F1='bold '+fs+'px ui-monospace,Menlo,monospace',F2=(fs-1)+'px ui-monospace,Menlo,monospace';
+  const t1=(mi<10?mi.toFixed(1):Math.round(mi))+' mi  '+(p.call||p.id.toUpperCase())+(p.type?' '+p.type:''),rs=routeStr(p),t2=fmtAlt(p)+(rs?' · '+rs:'');
+  x.font=F1;const lw=Math.max(x.measureText(t1).width,x.measureText(t2).width);x.font='10px ui-monospace,Menlo,Consolas,monospace';
   const lx=q[0]+sz+4+lw>Wd-4?q[0]-sz-4-lw:q[0]+sz+4;
-  halo2(t1,lx,q[1]-2,isel?'#ffd400':'#fff','bold 11px ui-monospace,Menlo,monospace');halo2(t2,lx,q[1]+10,isel?'#ffd400':'rgba(255,255,255,.8)');
-  SKY.hits.push({p,x:q[0],y:q[1],r:Math.max(sz,18)});if(nm<25)wantRoute(p)}
+  halo2(t1,lx,q[1]-2,isel?'#ffd400':'#fff',F1);halo2(t2,lx,q[1]+fs,isel?'#ffd400':'rgba(255,255,255,.85)',F2);x.globalAlpha=1;
+  SKY.hits.push({p,x:q[0],y:q[1],r:Math.max(sz,18)});if(mi<30)wantRoute(p)}
  // off-screen nearby planes: chevrons on the edge
  const usedY=[];
  for(const[p,L2]of edge.slice(-4)){const q=P2(L2.az,Math.max(0,L2.el));let ex,ey;const cxs=Wd/2,cys=Hd/2;
@@ -750,11 +762,11 @@ function skyDraw(){if(!SKY.on)return;SKY.raf=requestAnimationFrame(skyDraw);
   const k=Math.min((Wd/2-18)/Math.abs(ex||1e-6),(Hd/2-60)/Math.abs(ey||1e-6)),px=cxs+ex*k,py=cys+ey*k,an=Math.atan2(ey,ex);
   x.save();x.translate(px,py);x.rotate(an);x.beginPath();x.moveTo(8,0);x.lineTo(-4,-6);x.lineTo(-4,6);x.closePath();x.fillStyle='rgba(255,255,255,.8)';x.fill();x.restore();
   const ly=py+(py>cys?-10:18);if(usedY.some(v=>Math.abs(v-ly)<13))continue;usedY.push(ly);
-  const lt=(p.call||p.id.toUpperCase())+'  '+(L2.dist/1852).toFixed(0)+' nm';halo2(lt,px>cxs?Math.max(4,px-14-x.measureText(lt).width):Math.min(Wd-90,px+12),ly,'rgba(255,255,255,.75)')}
+  const lt=(p.call||p.id.toUpperCase())+'  '+Math.round(L2.dist/1609.34)+' mi';halo2(lt,px>cxs?Math.max(4,px-14-x.measureText(lt).width):Math.min(Wd-90,px+12),ly,'rgba(255,255,255,.75)')}
  // reticle + readout
  x.strokeStyle='rgba(255,255,255,.5)';x.lineWidth=1;x.beginPath();x.moveTo(Wd/2-8,Hd/2);x.lineTo(Wd/2+8,Hd/2);x.moveTo(Wd/2,Hd/2-8);x.lineTo(Wd/2,Hd/2+8);x.stroke();
  const aim=AIM;restore();
- $('skyInfo').textContent=(SKY.lat==null?'waiting for location…':'')+(SKY.lat!=null?`${list.length} planes ≤60 nm · facing ${Math.round(aim[0])}° up ${Math.round(aim[1])}°`:'')+(SKY.sensor&&!SKY.manual?'':' · drag to look around')+(fr?' · FROZEN '+new Date(fr.t).toLocaleTimeString():'')+(SKY.acc?` · GPS ±${Math.round(SKY.acc)} m`:'')}
+ $('skyInfo').textContent=(SKY.lat==null?'waiting for location…':'')+(SKY.lat!=null?`${list.length} planes within ${S.skyRange} mi · facing ${Math.round(aim[0])}° up ${Math.round(aim[1])}°`:'')+(SKY.sensor&&!SKY.manual?'':' · drag to look around')+(fr?' · FROZEN '+new Date(fr.t).toLocaleTimeString():'')+(SKY.acc?` · GPS ±${Math.round(SKY.acc)} m`:'')}
 function halo2(t,x0,y0,c,font){const x=skx;if(font)x.font=font;x.lineWidth=3;x.strokeStyle='rgba(0,0,0,.85)';x.strokeText(t,x0,y0);x.fillStyle=c;x.fillText(t,x0,y0);if(font)x.font='10px ui-monospace,Menlo,Consolas,monospace'}
 async function skyOpen(){SKY.on=true;sk.style.display='block';SKY.frozen=null;$('skyFreeze').textContent='Freeze';
  try{if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission){const r=await DeviceOrientationEvent.requestPermission();if(r!=='granted')setTimeout(()=>{if(!SKY.sensor)toast('Motion access was denied, so drag to look around. To allow it: close the browser tab and reopen floght.')},2000)}}catch(e){}
@@ -769,7 +781,9 @@ function skyClose(){SKY.on=false;sk.style.display='none';cancelAnimationFrame(SK
 $('skyBtn').onclick=skyOpen;$('skyX').onclick=skyClose;
 $('skyFreeze').onclick=()=>{if(SKY.frozen){SKY.frozen=null;$('skyFreeze').textContent='Freeze';return}
  let img=null,edge=null;if(SKY.stream&&vid.readyState>=2){const c=document.createElement('canvas');c.width=vid.videoWidth;c.height=vid.videoHeight;c.getContext('2d').drawImage(vid,0,0);img=c;const e=skyEdges(vid,c.width,c.height),ec=document.createElement('canvas');ec.width=e.width;ec.height=e.height;ec.getContext('2d').drawImage(e,0,0);edge=ec}
- SKY.frozen={t:Date.now(),a:SKY.alpha,b:SKY.beta,g:SKY.gamma,img,edge};$('skyFreeze').textContent='Live'};
+ SKY.frozen={t:Date.now(),a:SKY.alpha,b:SKY.beta,g:SKY.gamma,q:SKY.q&&SKY.q.slice(),img,edge};$('skyFreeze').textContent='Live'};
+radio('g-skyr',[['10','Range 10 mi'],['25','25 mi'],['50','50 mi'],['100','100 mi']],()=>String(S.skyRange),v=>{S.skyRange=+v;pollSoon()});
+radio('g-skys',[['1','Smooth: low'],['2','Medium'],['3','High']],()=>String(S.skySmooth),v=>S.skySmooth=+v);
 const skyModeSet=radio('g-skym',[['wire','Wireframe'],['camera','Camera'],['grid','Grid only']],()=>SKY.mode,v=>{SKY.mode=S.skyMode=v;if(v!=='grid'&&SKY.on)skyCam()});
 $('skyFovM').onclick=()=>{SKY.fov=S.skyFov=Math.max(20,SKY.fov-5);save()};$('skyFovP').onclick=()=>{SKY.fov=S.skyFov=Math.min(100,SKY.fov+5);save()};
 $('skyRe').onclick=()=>{SKY.yawN=0;SKY.pitchN=0;SKY.manual=!SKY.sensor;toast('Alignment reset.')};
@@ -850,7 +864,7 @@ $('relay').value=S.relay||'';$('relaySave').onclick=()=>{S.relay=$('relay').valu
 chips('g-proxy',[['proxy','Proxy fallback']],k=>S[k],(k,v)=>{S[k]=v?1:0;srcDown.clear();tick()});
 radio('g-src',[['auto','Live (auto demo)'],['live','Live only'],['demo','Demo only']],()=>S.src,v=>{S.src=v;AC.clear();sel=null;demoAC=[];mode=v==='demo'?'demo':'offline';tick()});
 
-$('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lines=['build: 1129-1755','online: '+navigator.onLine];out.textContent='testing…';
+$('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lines=['build: 1129-1850','online: '+navigator.onLine];out.textContent='testing…';
  const tests=[['control: github',()=>'https://api.github.com/zen'],['control: adsbdb',()=>'https://api.adsbdb.com/v0/callsign/UAL1'],...SRCS.map(sr=>[sr[0],()=>sr[1](la,lo,20)])];
  for(const[nm,uf]of tests){const url=uf(),t0=performance.now();let r;
   try{const res=await fetch(url,{referrerPolicy:'no-referrer'});r='HTTP '+res.status+' · '+Math.round(performance.now()-t0)+' ms'}
