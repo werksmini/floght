@@ -43,6 +43,7 @@ html.sa #top{padding-top:max(calc(14px + env(safe-area-inset-top)),58px)}html.sa
 .hint{color:var(--dim);margin:5px 0 0;font-size:11px;white-space:pre-wrap}
 .row{display:flex;align-items:center;gap:8px;margin:4px 0}
 input[type=range]{flex:1;accent-color:var(--fg)}
+#relay{flex:1;min-width:0;font:inherit;font-size:16px;color:var(--fg);background:var(--bg);border:1px solid var(--fg);padding:5px 7px;border-radius:0}
 #close{float:right}
 </style>
 </head>
@@ -78,8 +79,10 @@ input[type=range]{flex:1;accent-color:var(--fg)}
   <p class="hint">Rings are approximate (large ≈ 30 / 10 nm, medium ≈ 5 nm), not official Class B/C/D boundaries.</p>
   <h3>Data</h3><div class="chips" id="g-src"></div>
   <p class="hint" id="srcHint"></p>
+  <h3>Relay</h3><div class="chips"><input id="relay" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://floght.yourname.workers.dev"><button id="relaySave">Save</button></div>
+  <p class="hint">The ADS-B feeds don't allow web pages to read them directly, so phones need a relay. Deploy relay/worker.js from the repo as a free Cloudflare Worker and paste its URL here. The relay only forwards to the five feed hosts.</p>
   <div class="chips" id="g-proxy"></div>
-  <p class="hint">Proxy fallback: if direct requests are blocked, retry through api.allorigins.win (a third party sees the map position you request). Off by default.</p>
+  <p class="hint">Proxy fallback: last resort through public proxies (allorigins, corsproxy.io, codetabs); slow and unreliable, and a third party sees the map position you request. Off by default.</p>
   <div class="chips"><button id="diag">Test connection</button></div>
   <p class="hint" id="diagOut"></p>
   <p class="hint">Live (auto demo) uses real traffic whenever the feeds answer and only shows simulated planes if they fail. Live only never simulates. Your choice is saved on this device.</p>
@@ -97,9 +100,10 @@ const DEF={theme:'dark',colorBy:'none',
  types:{heavy:1,airliner:1,mid:1,light:1,heli:1,mil:1,other:1},ground:0,minAlt:0,
  info:{call:1,type:1,route:0,carrier:0,alt:1,spd:1,vs:0,reg:0,hdg:0,sqk:0},
  vecMin:2,acc:{tip:1,text:1,gap:0,spread:0},
- layers:{coast:1,water:1,ranges:1,peaks:1,cities:0,borders:0,states:0,topo:1,shade:1},air:{rings:1,names:1},src:'auto',proxy:0,view:{lon:-74,lat:40.7,z:8}};
+ layers:{coast:1,water:1,ranges:1,peaks:1,cities:0,borders:0,states:0,topo:1,shade:1},air:{rings:1,names:1},src:'auto',proxy:0,relay:'',view:{lon:-74,lat:40.7,z:8}};
 let S=JSON.parse(JSON.stringify(DEF));
 try{const o=JSON.parse(localStorage.getItem('floght')||'null');if(o)for(const k in DEF){if(o[k]!==undefined)S[k]=(typeof DEF[k]==='object')?Object.assign({},DEF[k],o[k]):o[k]}}catch(e){}
+try{const q=new URLSearchParams(location.search).get('relay');if(q!==null){S.relay=q.trim();localStorage.setItem('floght',JSON.stringify(S));history.replaceState(null,'',location.pathname)}}catch(e){}
 const save=()=>{try{localStorage.setItem('floght',JSON.stringify(S))}catch(e){}};
 const isDark=()=>S.theme==='dark',isColor=()=>S.theme==='color';
 
@@ -188,14 +192,21 @@ const SRCS=[['adsb.lol',(la,lo,r)=>`https://api.adsb.lol/v2/point/${la}/${lo}/${
 const OSCAT={2:'A1',3:'A2',4:'A3',5:'A4',6:'A5',7:'A6',8:'A7'};
 const fromOpenSky=st=>(st||[]).filter(v=>v[5]!=null&&v[6]!=null).map(v=>({hex:v[0],flight:(v[1]||'').trim(),lat:v[6],lon:v[5],alt_baro:v[8]?'ground':Math.round((v[7]!=null?v[7]:v[13]||0)*3.28084),gs:(v[9]||0)*1.94384,track:v[10]||0,baro_rate:Math.round((v[11]||0)*196.85),squawk:v[14]||'',category:OSCAT[v[17]]||'',seen_pos:Math.max(0,Math.round(Date.now()/1000-(v[3]||v[4]||0)))}));
 let pollTimer=null,polling=false,srcPref=0;const srcDown=new Map();
+const parseFeed=j=>Array.isArray(j.ac)?j.ac:Array.isArray(j.aircraft)?j.aircraft:('states' in j?fromOpenSky(j.states):[]);
+const relayUrl=u=>S.relay.replace(/\/+$/,'')+'/?u='+encodeURIComponent(u);
+let srcVia='';
 async function fetchAny(mk){const now=Date.now(),errs=[],ord=SRCS.map((_,i)=>i).sort((a,b)=>(((srcDown.get(a)||0)>now)-((srcDown.get(b)||0)>now))||(((a-srcPref+5)%5)-((b-srcPref+5)%5)));
+ if(S.relay){for(const i of ord){try{const ac=new AbortController(),to=setTimeout(()=>ac.abort(),10000);
+   const res=await fetch(relayUrl(mk(SRCS[i])),{signal:ac.signal,referrerPolicy:'no-referrer'});clearTimeout(to);
+   if(!res.ok)throw new Error(res.status);const j=await res.json();srcPref=i;srcVia='relay';return parseFeed(j)}
+  catch(e){errs.push(SRCS[i][0]+' via relay: '+(e.message||e))}}}
  for(const i of ord){try{const ac=new AbortController(),to=setTimeout(()=>ac.abort(),6000);
    const res=await fetch(mk(SRCS[i]),{signal:ac.signal,referrerPolicy:'no-referrer'});clearTimeout(to);
-   if(!res.ok)throw new Error(res.status);const j=await res.json();srcPref=i;srcDown.delete(i);return Array.isArray(j.ac)?j.ac:Array.isArray(j.aircraft)?j.aircraft:('states' in j?fromOpenSky(j.states):[])}
+   if(!res.ok)throw new Error(res.status);const j=await res.json();srcPref=i;srcVia='';srcDown.delete(i);return Array.isArray(j.ac)?j.ac:Array.isArray(j.aircraft)?j.aircraft:('states' in j?fromOpenSky(j.states):[])}
   catch(e){errs.push(SRCS[i][0]+': '+(e.message||e));srcDown.set(i,Date.now()+20000)}}
  if(S.proxy){const PX=[u=>'https://api.allorigins.win/raw?url='+encodeURIComponent(u),u=>'https://corsproxy.io/?url='+encodeURIComponent(u),u=>'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(u)],ac=new AbortController(),to=setTimeout(()=>ac.abort(),25000),tries=[];
   for(const i of ord.slice(0,2))for(const px of PX)tries.push((async()=>{const res=await fetch(px(mk(SRCS[i])),{signal:ac.signal,referrerPolicy:'no-referrer'});
-   if(!res.ok)throw new Error(SRCS[i][0]+' via proxy: '+res.status);const j=await res.json();srcPref=i;
+   if(!res.ok)throw new Error(SRCS[i][0]+' via proxy: '+res.status);const j=await res.json();srcPref=i;srcVia='proxy';
    return Array.isArray(j.ac)?j.ac:Array.isArray(j.aircraft)?j.aircraft:('states' in j?fromOpenSky(j.states):[])})());
   try{const r=await Promise.any(tries);clearTimeout(to);ac.abort();return r}catch(e){clearTimeout(to);errs.push('proxies: '+((e.errors||[]).map(x=>x.message||x).slice(0,3).join(' | ')||e.message))}}
  pollErr=errs.join('; ');return null}
@@ -472,7 +483,7 @@ function card(){const c=$('card'),ap=selAP,p=!ap&&sel&&AC.get(sel);if(!p&&!ap){c
  $('cTxt').textContent=ln.join('\n')}
 function status(){const n=cv._shown||0,el=$('status');
  el.textContent=mode==='live'?`LIVE · ${n}/${AC.size}`:mode==='demo'?`DEMO · ${n}`:'OFFLINE';
- $('srcHint').textContent=mode==='live'?'Live data via '+SRCS[srcPref][0]+(SRCS[srcPref][0]==='opensky'?' (no aircraft type or registration from this source)':'')+', polled every 5 s.':mode==='offline'?'No live data'+(pollErr?' ('+pollErr+')':'')+'.':(pollErr?'Live fetch failed ('+pollErr+') – showing simulated traffic.':'Simulated traffic.')}
+ $('srcHint').textContent=mode==='live'?'Live data via '+SRCS[srcPref][0]+(srcVia?' ('+srcVia+')':'')+(SRCS[srcPref][0]==='opensky'?' (no aircraft type or registration from this source)':'')+', polled every 5 s.':mode==='offline'?'No live data'+(pollErr?' ('+pollErr+')':'')+'.':(pollErr?'Live fetch failed ('+pollErr+') – showing simulated traffic.':'Simulated traffic.')}
 
 /* ---------- interaction ---------- */
 const ptrs=new Map();let moved=0,pinch=0;
@@ -545,10 +556,11 @@ function accChips(){chips('g-acc',[['tip','Tip'],['text','Text'],['gap','Gap'],[
 accChips();upHint();paintScheme();
 chips('g-layers',[['coast','Coast'],['water','Rivers & lakes'],['ranges','Mountain ranges'],['peaks','Peaks'],['cities','Cities'],['borders','Country borders'],['states','State lines'],['topo','Topo colors'],['shade','Hillshade']],k=>S.layers[k],(k,v)=>{S.layers[k]=v?1:0;if(k==='shade')for(const t of TILES.values())if(t.e)renderTile(t)});
 chips('g-air',[['rings','Airspace rings'],['names','Airport codes']],k=>S.air[k],(k,v)=>S.air[k]=v?1:0);
+$('relay').value=S.relay||'';$('relaySave').onclick=()=>{S.relay=$('relay').value.trim();save();srcDown.clear();pollErr='';tick();$('relaySave').textContent='Saved';setTimeout(()=>$('relaySave').textContent='Save',1500)};
 chips('g-proxy',[['proxy','Proxy fallback']],k=>S[k],(k,v)=>{S[k]=v?1:0;srcDown.clear();tick()});
 radio('g-src',[['auto','Live (auto demo)'],['live','Live only'],['demo','Demo only']],()=>S.src,v=>{S.src=v;AC.clear();sel=null;demoAC=[];mode=v==='demo'?'demo':'offline';tick()});
 
-$('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lines=['build: 1129-1440','online: '+navigator.onLine];out.textContent='testing…';
+$('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lines=['build: 1129-1450','online: '+navigator.onLine];out.textContent='testing…';
  const tests=[['control: github',()=>'https://api.github.com/zen'],['control: adsbdb',()=>'https://api.adsbdb.com/v0/callsign/UAL1'],...SRCS.map(sr=>[sr[0],()=>sr[1](la,lo,20)])];
  for(const[nm,uf]of tests){const url=uf(),t0=performance.now();let r;
   try{const res=await fetch(url,{referrerPolicy:'no-referrer'});r='HTTP '+res.status+' · '+Math.round(performance.now()-t0)+' ms'}
@@ -557,6 +569,7 @@ $('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lin
  {const url='https://api.allorigins.win/raw?url='+encodeURIComponent(SRCS[0][1](la,lo,20)),t0=performance.now();let r;
   try{const res=await fetch(url);r='HTTP '+res.status+' · '+Math.round(performance.now()-t0)+' ms'}catch(e){r='FAIL ('+(e.message||e)+')'}
   lines.push('via proxy (adsb.lol): '+r)}
+ if(S.relay){const t0=performance.now();let r;try{const res=await fetch(relayUrl(SRCS[0][1](la.toFixed(3),lo.toFixed(3),20)),{referrerPolicy:'no-referrer'});r='HTTP '+res.status+' · '+Math.round(performance.now()-t0)+' ms';if(res.ok){const j=await res.json();r+=' · '+parseFeed(j).length+' aircraft'}}catch(e){r='FAIL ('+(e.message||e)+')'}lines.push('relay (adsb.lol): '+r)}else lines.push('relay: not set')
  out.textContent=lines.join('\n')};
 /* ---------- go ---------- */
 setTheme();resize();startPolling();setInterval(dirty,500);

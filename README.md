@@ -10,3 +10,17 @@ Minimal black & white flight tracker. Single file (`index.html`), no dependencie
 
 ## Build
 `src/app.html` is the template; `tools/build_geo.py <dir>` makes `data/geo.json`; `tools/build.py data/geo.json` inlines it into `index.html`.
+
+## Live data on phones: the relay
+
+The public ADS-B feeds answer in a browser tab but don't send CORS headers, so a web page
+(especially iOS Safari/Chrome) can't read them. `relay/worker.js` is a tiny Cloudflare Worker
+that fetches the feeds server-side and adds the header. It only forwards to the five feed hosts
+and only answers `https://werksmini.github.io`.
+
+1. Sign up free at dash.cloudflare.com → Workers & Pages → Create → Create Worker → name it `floght` → Deploy.
+2. Edit code → replace everything with `relay/worker.js` → Deploy.
+3. Copy the worker URL (e.g. `https://floght.<you>.workers.dev`), paste it in Settings → Data → Relay, tap Save.
+   Or open `https://werksmini.github.io/floght/?relay=https://floght.<you>.workers.dev` once.
+
+Free tier is 100k requests/day; one phone polling every 5 s uses ~720/hour.
