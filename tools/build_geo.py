@@ -57,5 +57,12 @@ for r in csv.DictReader(open(os.path.join(D,'airports.csv'),encoding='utf-8')):
     if t=='large_airport' or (t=='medium_airport' and r['scheduled_service']=='yes'):
         ap.append([round(float(r['longitude_deg']),3),round(float(r['latitude_deg']),3),r['iata_code'] or r['ident'],2 if t=='large_airport' else 1,r['ident']])
 geo['airports']=ap
+cities=[]
+for f in load('ne_10m_populated_places_simple.json')['features']:
+    p=f['properties']
+    if (p.get('pop_max') or 0)>=30000:
+        cities.append([round(p['longitude'],2),round(p['latitude'],2),p['nameascii'] or p['name'],p['pop_max']])
+cities.sort(key=lambda c:-c[3])
+geo['cities']=cities
 del geo['rangeNames']
 json.dump(geo,sys.stdout,separators=(',',':'),ensure_ascii=False)

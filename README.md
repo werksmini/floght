@@ -3,6 +3,8 @@ Minimal black & white flight tracker. Single file (`index.html`), no dependencie
 
 - Live ADS-B via adsb.lol (fallback airplanes.live); simulated traffic when offline.
 - Basemap: Natural Earth coast / rivers / lakes / ranges / peaks; optional borders. Airports from OurAirports.
+- Themes: Light, Dark, Color (elevation-tinted topo + hillshade from Terrarium tiles, needs internet). Color planes by altitude/speed/type/climb/accel.
+- Long-press a plane for the full detail card; route (origin/destination) via adsbdb.com callsign lookup.
 - Settings: light/dark, type filters, info fields, vector length, accel/decel schemes (None, Tip+Text, Gap, Spread, All, or mix individually), layers, airspace rings (approximate).
 
 ## Build
