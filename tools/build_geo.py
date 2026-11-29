@@ -68,6 +68,23 @@ for r in csv.DictReader(open(os.path.join(D,'airports.csv'),encoding='utf-8')):
         except: el=None
         ap.append([round(float(r['longitude_deg']),3),round(float(r['latitude_deg']),3),r['iata_code'] or r['ident'],2 if t=='large_airport' else 1,r['ident'],r['name'],r['municipality'],r['iso_country'],el,wiki,[f"{n} {l}" for l,n in runs]])
 geo['airports']=ap
+# smaller fields (non-scheduled medium + small airports), loaded on demand
+sm=[]
+for r in csv.DictReader(open(os.path.join(D,'airports.csv'),encoding='utf-8')):
+    t=r['type']
+    if t=='small_airport' or (t=='medium_airport' and r['scheduled_service']!='yes'):
+        runs=sorted(rw.get(r['ident'],[]),reverse=True)[:2]
+        wiki=r['wikipedia_link'].split('/wiki/')[-1] if '/wiki/' in r['wikipedia_link'] else ''
+        try: el=int(float(r['elevation_ft']))
+        except: el=None
+        code=r['iata_code'] or r['gps_code'] or r['local_code'] or r['ident']
+        sm.append([round(float(r['longitude_deg']),4),round(float(r['latitude_deg']),4),code,1 if t=='medium_airport' else 0,r['ident'],r['name'],r['municipality'],r['iso_country'],el,wiki,[f"{n} {l}" for l,n in runs]])
+if len(sys.argv)>3:
+    import math
+    os.makedirs(sys.argv[3],exist_ok=True);cells={}
+    for x in sm: cells.setdefault(f"{math.floor(x[0]/10)}_{math.floor(x[1]/10)}",[]).append(x)
+    for k,v in cells.items(): json.dump(v,open(os.path.join(sys.argv[3],k+".json"),"w"),separators=(",",":"),ensure_ascii=False)
+    json.dump(sorted(cells),open(os.path.join(sys.argv[3],"index.json"),"w"))
 cities=[]
 for f in load('ne_10m_populated_places_simple.json')['features']:
     p=f['properties']

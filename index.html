@@ -106,7 +106,7 @@ const DEF={theme:'dark',colorBy:'none',
  types:{heavy:1,airliner:1,mid:1,light:1,heli:1,mil:1,other:1},ground:0,minAlt:0,
  info:{call:1,type:1,route:0,carrier:0,alt:1,spd:1,vs:0,reg:0,hdg:0,sqk:0},
  vecMin:2,acc:{tip:1,text:1,gap:0,spread:0},
- layers:{vec:1,roads:1,coast:1,water:1,ranges:1,peaks:1,cities:0,borders:0,states:0,topo:1,shade:1},air:{rings:1,names:1},zoomRoute:1,density:'all',labelZ:6.5,labOv:0,src:'auto',proxy:0,relay:'https://floght-relay.parkermusselman.workers.dev',relayV:0,view:{lon:-74,lat:40.7,z:8}};
+ layers:{vec:1,roads:1,coast:1,water:1,ranges:1,peaks:1,cities:0,borders:0,states:0,topo:1,shade:1},air:{rings:1,names:1,small:1},zoomRoute:1,density:'all',labelZ:6.5,labOv:0,src:'auto',proxy:0,relay:'https://floght-relay.parkermusselman.workers.dev',relayV:0,view:{lon:-74,lat:40.7,z:8}};
 let S=JSON.parse(JSON.stringify(DEF));
 try{const o=JSON.parse(localStorage.getItem('floght')||'null');if(o)for(const k in DEF){if(o[k]!==undefined)S[k]=(typeof DEF[k]==='object')?Object.assign({},DEF[k],o[k]):o[k]}}catch(e){}
 if(!S.relayV){S.relay=DEF.relay;S.relayV=1}
@@ -133,6 +133,7 @@ if(GEO){for(const k of['coast','land','lakes','rivers','ranges','borders','state
  L.peaks=GEO.peaks.map(p=>({x:mx(p[0]),y:my(p[1]),n:p[2],e:p[3]}));
  L.ap=GEO.airports.map(a=>({lon:a[0],lat:a[1],x:mx(a[0]),y:my(a[1]),code:a[2],big:a[3]==2,icao:a[4],name:a[5],city:a[6],cc:a[7],elev:a[8],wiki:a[9],rw:a[10]||[]}));
  for(const a of L.ap)APBY[a.icao]=a;
+ L.apS=[]
  L.cities=(GEO.cities||[]).map(c=>({x:mx(c[0]),y:my(c[1]),n:c[2],p:c[3]}))}
 
 /* ---------- aircraft ---------- */
@@ -375,6 +376,12 @@ function drawFV(P,now){const p=AC.get(fv.id);if(!p)return;const[wx,wy,la]=nowPos
 let needDraw=false;const dirty=()=>{if(!needDraw){needDraw=true;requestAnimationFrame(draw)}};
 const bg=()=>isDark()?'#000':'#fff';
 // detail coastline/lakes (10m) fetched once, used when zoomed in
+// small airfields: 10°x10° chunks fetched as the view needs them
+const APC={idx:null,st:0,cells:new Map()};
+function wantSmallAP(vb){if(!S.air.small||Z<7.5)return;if(!APC.st){APC.st=1;fetch('ap/index.json').then(r=>r.json()).then(j=>{APC.idx=new Set(j);APC.st=2;dirty()}).catch(()=>APC.st=3)}
+ if(APC.st!==2)return;const lo0=Math.floor(lonOf(vb[0])/10),lo1=Math.floor(lonOf(vb[2])/10),la0=Math.floor(latOf(vb[3])/10),la1=Math.floor(latOf(vb[1])/10);
+ for(let i=lo0;i<=lo1;i++)for(let j=la0;j<=la1;j++){const k=i+'_'+j;if(!APC.idx.has(k)||APC.cells.has(k))continue;APC.cells.set(k,1);
+  fetch('ap/'+k+'.json').then(r=>r.json()).then(arr=>{for(const a of arr){const o={lon:a[0],lat:a[1],x:mx(a[0]),y:my(a[1]),code:a[2],big:false,small:a[3]===0,med:a[3]===1,icao:a[4],name:a[5],city:a[6],cc:a[7],elev:a[8],wiki:a[9],rw:a[10]||[]};L.apS.push(o);if(!APBY[o.icao])APBY[o.icao]=o}dirty()}).catch(()=>APC.cells.delete(k))}}
 let DET=null,detState=0;
 function wantDetail(){if(detState)return;detState=1;fetch('detail.json').then(r=>{if(!r.ok)throw 0;return r.json()}).then(j=>{DET={land:dec(j.land),lakes:dec(j.lakes)};detState=2;dirty()}).catch(()=>{detState=3})}
 const landSet=()=>Z>=4.5&&DET?DET.land:L.land, lakeSet=()=>Z>=4.5&&DET?DET.lakes:L.lakes;
@@ -502,7 +509,14 @@ function draw(){
    for(const p of L.peaks){if(p.x<vb[0]||p.x>vb[2]||p.y<vb[1]||p.y>vb[3])continue;const x=sx(p.x),y=sy(p.y);
     ctx.beginPath();ctx.moveTo(x,y-4);ctx.lineTo(x+3.5,y+2.5);ctx.lineTo(x-3.5,y+2.5);ctx.closePath();ctx.stroke();
     if(Z>=6)halo(p.n+' '+Math.round(p.e*3.281).toLocaleString('en-US')+'ft',x+6,y+3,P)}}
-  cv._aps=[];
+  cv._aps=[];wantSmallAP(vb);
+  if(S.air.small&&Z>=7.5&&L.apS.length){ctx.lineWidth=1;ctx.strokeStyle=P.ap;
+   for(const a of L.apS){if(a.x<vb[0]||a.x>vb[2]||a.y<vb[1]||a.y>vb[3])continue;if(a.small&&Z<8.5)continue;
+    const x=sx(a.x),y=sy(a.y),r=a.med?3:2.5;ctx.globalAlpha=a.med?.85:.65;ctx.fillStyle=P.halo;ctx.beginPath();ctx.arc(x,y,r+1,0,6.283);ctx.fill();
+    ctx.beginPath();ctx.arc(x,y,r,0,6.283);ctx.stroke();ctx.beginPath();ctx.moveTo(x-r,y);ctx.lineTo(x+r,y);ctx.stroke();ctx.globalAlpha=1;
+    cv._aps.push({a,x,y});
+    if(a===selAP){ctx.beginPath();ctx.arc(x,y,10,0,6.283);ctx.strokeStyle=P.text;ctx.stroke();ctx.strokeStyle=P.ap}
+    if(S.air.names&&Z>=(a.med?9:10.5)){ctx.globalAlpha=.8;ctx.lineWidth=3;ctx.strokeStyle=P.halo;ctx.strokeText(a.code,x+5,y-4);ctx.fillStyle=P.ap;ctx.fillText(a.code,x+5,y-4);ctx.lineWidth=1;ctx.strokeStyle=P.ap;ctx.globalAlpha=1}}}
   if(S.air.rings||S.air.names){
    for(const a of L.ap){if(a.x<vb[0]||a.x>vb[2]||a.y<vb[1]||a.y>vb[3])continue;if(!a.big&&Z<7)continue;if(a.big&&Z<4.5)continue;
     const x=sx(a.x),y=sy(a.y),ppn=NM/mpp(a.lat);
@@ -700,12 +714,12 @@ function accChips(){chips('g-acc',[['tip','Tip'],['text','Text'],['gap','Gap'],[
 {const el=$('g-scheme');for(const[k,label,v]of SCHEMES){const b=document.createElement('button');b.textContent=label;b.dataset.k=k;b.onclick=()=>{Object.assign(S.acc,v);save();accChips();upHint();paintScheme();dirty()};el.appendChild(b)}}
 accChips();upHint();paintScheme();
 chips('g-layers',[['vec','Detailed map'],['roads','Roads & runways'],['coast','Coast'],['water','Rivers & lakes'],['ranges','Mountain ranges'],['peaks','Peaks'],['cities','Cities'],['borders','Country borders'],['states','State lines'],['topo','Topo colors'],['shade','Hillshade']],k=>S.layers[k],(k,v)=>{S.layers[k]=v?1:0;if(k==='shade')for(const t of TILES.values())if(t.e)renderTile(t)});
-chips('g-air',[['rings','Airspace rings'],['names','Airport codes']],k=>S.air[k],(k,v)=>S.air[k]=v?1:0);
+chips('g-air',[['rings','Airspace rings'],['names','Airport codes'],['small','Small airfields']],k=>S.air[k],(k,v)=>S.air[k]=v?1:0);
 $('relay').value=S.relay||'';$('relaySave').onclick=()=>{S.relay=$('relay').value.trim();save();srcDown.clear();pollErr='';tick();$('relaySave').textContent='Saved';setTimeout(()=>$('relaySave').textContent='Save',1500)};
 chips('g-proxy',[['proxy','Proxy fallback']],k=>S[k],(k,v)=>{S[k]=v?1:0;srcDown.clear();tick()});
 radio('g-src',[['auto','Live (auto demo)'],['live','Live only'],['demo','Demo only']],()=>S.src,v=>{S.src=v;AC.clear();sel=null;demoAC=[];mode=v==='demo'?'demo':'offline';tick()});
 
-$('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lines=['build: 1129-1655','online: '+navigator.onLine];out.textContent='testing…';
+$('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lines=['build: 1129-1710','online: '+navigator.onLine];out.textContent='testing…';
  const tests=[['control: github',()=>'https://api.github.com/zen'],['control: adsbdb',()=>'https://api.adsbdb.com/v0/callsign/UAL1'],...SRCS.map(sr=>[sr[0],()=>sr[1](la,lo,20)])];
  for(const[nm,uf]of tests){const url=uf(),t0=performance.now();let r;
   try{const res=await fetch(url,{referrerPolicy:'no-referrer'});r='HTTP '+res.status+' · '+Math.round(performance.now()-t0)+' ms'}
