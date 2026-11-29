@@ -20,6 +20,9 @@ button{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--
 button[aria-pressed=true]{background:var(--fg);color:var(--bg)}
 #top{position:fixed;top:0;left:0;right:0;display:flex;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) 8px calc(10px + env(safe-area-inset-left));pointer-events:none}
 #top>*{pointer-events:auto}
+@media (hover:none){#top button{min-width:44px;min-height:40px;font-size:16px;padding:6px 12px}#brand{font-size:13px}#zoom button{min-width:44px;min-height:44px;font-size:18px}}
+@media (display-mode:standalone){#top{padding-top:max(calc(14px + env(safe-area-inset-top)),58px)}#toast{top:calc(110px + env(safe-area-inset-top))}#panel{padding-top:max(calc(14px + env(safe-area-inset-top)),58px)}}
+html.sa #top{padding-top:max(calc(14px + env(safe-area-inset-top)),58px)}html.sa #panel{padding-top:max(calc(14px + env(safe-area-inset-top)),58px)}
 #brand{font-weight:700;letter-spacing:.2em;background:var(--bg);padding:2px 5px}
 #status{margin-left:auto;color:var(--dim);background:var(--bg);padding:2px 5px}
 #zoom{position:fixed;right:calc(10px + env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:4px}
@@ -511,7 +514,7 @@ $('gear').onclick=()=>$('panel').classList.toggle('open');$('close').onclick=()=
 const de=document.documentElement,reqFs=de.requestFullscreen||de.webkitRequestFullscreen,exitFs=document.exitFullscreen||document.webkitExitFullscreen;
 const standalone=!!(navigator.standalone||(window.matchMedia&&matchMedia('(display-mode: standalone)').matches));
 function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',8000)}
-if(standalone)$('fs').style.display='none';
+if(standalone){$('fs').style.display='none';document.documentElement.classList.add('sa')}
 if(!reqFs)$('fsHint').textContent='Full screen on iPhone: browsers (Chrome, Safari) can\'t do it from a web page. In Safari tap Share → Add to Home Screen, then open floght from its icon.';
 $('fs').onclick=()=>{if(!reqFs){toast('iPhone browsers don\'t allow full screen for web pages. In Safari: Share → Add to Home Screen, then open floght from the icon for a full-screen app.');return}
  try{const on=document.fullscreenElement||document.webkitFullscreenElement;const r=on?exitFs.call(document):reqFs.call(de);r&&r.catch&&r.catch(()=>toast('Full screen was refused by this browser.'))}catch(e){toast('Full screen is not available here.')}};
@@ -545,7 +548,7 @@ chips('g-air',[['rings','Airspace rings'],['names','Airport codes']],k=>S.air[k]
 chips('g-proxy',[['proxy','Proxy fallback']],k=>S[k],(k,v)=>{S[k]=v?1:0;srcDown.clear();tick()});
 radio('g-src',[['auto','Live (auto demo)'],['live','Live only'],['demo','Demo only']],()=>S.src,v=>{S.src=v;AC.clear();sel=null;demoAC=[];mode=v==='demo'?'demo':'offline';tick()});
 
-$('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lines=['build: 1129-1425','online: '+navigator.onLine];out.textContent='testing…';
+$('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lines=['build: 1129-1440','online: '+navigator.onLine];out.textContent='testing…';
  const tests=[['control: github',()=>'https://api.github.com/zen'],['control: adsbdb',()=>'https://api.adsbdb.com/v0/callsign/UAL1'],...SRCS.map(sr=>[sr[0],()=>sr[1](la,lo,20)])];
  for(const[nm,uf]of tests){const url=uf(),t0=performance.now();let r;
   try{const res=await fetch(url,{referrerPolicy:'no-referrer'});r='HTTP '+res.status+' · '+Math.round(performance.now()-t0)+' ms'}
