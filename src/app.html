@@ -71,6 +71,8 @@ input[type=range]{flex:1;accent-color:var(--fg)}
   <p class="hint">Rings are approximate (large ≈ 30 / 10 nm, medium ≈ 5 nm), not official Class B/C/D boundaries.</p>
   <h3>Data</h3><div class="chips" id="g-src"></div>
   <p class="hint" id="srcHint"></p>
+  <div class="chips" id="g-proxy"></div>
+  <p class="hint">Proxy fallback: if direct requests are blocked, retry through api.allorigins.win (a third party sees the map position you request). Off by default.</p>
   <div class="chips"><button id="diag">Test connection</button></div>
   <p class="hint" id="diagOut"></p>
   <p class="hint">Live (auto demo) uses real traffic whenever the feeds answer and only shows simulated planes if they fail. Live only never simulates. Your choice is saved on this device.</p>
@@ -88,7 +90,7 @@ const DEF={theme:'dark',colorBy:'none',
  types:{heavy:1,airliner:1,mid:1,light:1,heli:1,mil:1,other:1},ground:0,minAlt:0,
  info:{call:1,type:1,route:0,carrier:0,alt:1,spd:1,vs:0,reg:0,hdg:0,sqk:0},
  vecMin:2,acc:{tip:1,text:1,gap:0,spread:0},
- layers:{coast:1,water:1,ranges:1,peaks:1,cities:0,borders:0,states:0,topo:1,shade:1},air:{rings:1,names:1},src:'auto',view:{lon:-74,lat:40.7,z:8}};
+ layers:{coast:1,water:1,ranges:1,peaks:1,cities:0,borders:0,states:0,topo:1,shade:1},air:{rings:1,names:1},src:'auto',proxy:0,view:{lon:-74,lat:40.7,z:8}};
 let S=JSON.parse(JSON.stringify(DEF));
 try{const o=JSON.parse(localStorage.getItem('floght')||'null');if(o)for(const k in DEF){if(o[k]!==undefined)S[k]=(typeof DEF[k]==='object')?Object.assign({},DEF[k],o[k]):o[k]}}catch(e){}
 const save=()=>{try{localStorage.setItem('floght',JSON.stringify(S))}catch(e){}};
@@ -184,6 +186,10 @@ async function fetchAny(mk){const now=Date.now(),errs=[],ord=SRCS.map((_,i)=>i).
    const res=await fetch(mk(SRCS[i]),{signal:ac.signal});clearTimeout(to);
    if(!res.ok)throw new Error(res.status);const j=await res.json();srcPref=i;srcDown.delete(i);return Array.isArray(j.ac)?j.ac:Array.isArray(j.aircraft)?j.aircraft:('states' in j?fromOpenSky(j.states):[])}
   catch(e){errs.push(SRCS[i][0]+': '+(e.message||e));srcDown.set(i,Date.now()+20000)}}
+ if(S.proxy){for(const i of ord){try{const ac=new AbortController(),to=setTimeout(()=>ac.abort(),9000);
+   const res=await fetch('https://api.allorigins.win/raw?url='+encodeURIComponent(mk(SRCS[i])),{signal:ac.signal});clearTimeout(to);
+   if(!res.ok)throw new Error(res.status);const j=await res.json();srcPref=i;return Array.isArray(j.ac)?j.ac:Array.isArray(j.aircraft)?j.aircraft:('states' in j?fromOpenSky(j.states):[])}
+  catch(e){errs.push(SRCS[i][0]+' via proxy: '+(e.message||e))}}}
  pollErr=errs.join('; ');return null}
 // one query covers a 250 nm circle (API max); zoomed far out, tile the screen with up to 4
 async function pollLive(){
@@ -527,13 +533,15 @@ function accChips(){chips('g-acc',[['tip','Tip'],['text','Text'],['gap','Gap'],[
 accChips();upHint();paintScheme();
 chips('g-layers',[['coast','Coast'],['water','Rivers & lakes'],['ranges','Mountain ranges'],['peaks','Peaks'],['cities','Cities'],['borders','Country borders'],['states','State lines'],['topo','Topo colors'],['shade','Hillshade']],k=>S.layers[k],(k,v)=>{S.layers[k]=v?1:0;if(k==='shade')for(const t of TILES.values())if(t.e)renderTile(t)});
 chips('g-air',[['rings','Airspace rings'],['names','Airport codes']],k=>S.air[k],(k,v)=>S.air[k]=v?1:0);
+chips('g-proxy',[['proxy','Proxy fallback']],k=>S[k],(k,v)=>S[k]=v?1:0);
 radio('g-src',[['auto','Live (auto demo)'],['live','Live only'],['demo','Demo only']],()=>S.src,v=>{S.src=v;AC.clear();sel=null;demoAC=[];mode=v==='demo'?'demo':'offline';tick()});
 
 $('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lines=['online: '+navigator.onLine];out.textContent='testing…';
- for(const sr of SRCS){const url=sr[1](la,lo,20),t0=performance.now();let r;
+ const tests=[['control: github',()=>'https://api.github.com/zen'],['control: adsbdb',()=>'https://api.adsbdb.com/v0/callsign/UAL1'],...SRCS.map(sr=>[sr[0],()=>sr[1](la,lo,20)])];
+ for(const[nm,uf]of tests){const url=uf(),t0=performance.now();let r;
   try{const res=await fetch(url,{cache:'no-store'});r='HTTP '+res.status+' · '+Math.round(performance.now()-t0)+' ms'}
   catch(e){let why='network blocked / no response';try{await fetch(url,{mode:'no-cors',cache:'no-store'});why='reachable but CORS-blocked'}catch(_){}r='FAIL ('+(e.message||e)+') → '+why}
-  lines.push(sr[0]+': '+r);out.textContent=lines.join('\n')+'\n…'}
+  lines.push(nm+': '+r);out.textContent=lines.join('\n')+'\n…'}
  out.textContent=lines.join('\n')};
 /* ---------- go ---------- */
 setTheme();resize();startPolling();setInterval(dirty,500);
