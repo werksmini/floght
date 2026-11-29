@@ -18,8 +18,9 @@ The public ADS-B feeds answer in a browser tab but don't send CORS headers, so a
 that fetches the feeds server-side and adds the header. It only forwards to the five feed hosts
 and only answers `https://werksmini.github.io`.
 
-1. Sign up free at dash.cloudflare.com → Workers & Pages → Create → Create Worker → name it `floght` → Deploy.
-2. Edit code → replace everything with `relay/worker.js` → Deploy.
+1. Sign up free at dash.cloudflare.com → Compute → Workers & Pages → Create application.
+2. Connect GitHub → pick `werksmini/floght` → under advanced/build settings set **Root directory** to `relay` → Deploy.
+   (It reads `relay/wrangler.jsonc`; every push to `relay/` redeploys. Or use Start with Hello World and paste `relay/worker.js`.)
 3. Copy the worker URL (e.g. `https://floght.<you>.workers.dev`), paste it in Settings → Data → Relay, tap Save.
    Or open `https://werksmini.github.io/floght/?relay=https://floght.<you>.workers.dev` once.
 
