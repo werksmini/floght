@@ -68,7 +68,7 @@ input[type=range]{flex:1;accent-color:var(--fg)}
 <div id="zoom"><button id="zi">+</button><button id="zo">−</button></div>
 <div id="sky"><canvas id="skyC"></canvas><video id="skyV" playsinline muted autoplay></video>
  <div id="skyTop"><button id="skyX">×</button><span class="chips" id="g-skym"></span><button id="skyFreeze">Freeze</button></div>
- <div id="skyBot"><div id="skyInfo"></div><div class="chips"><button id="skyFovM">FOV −</button><button id="skyFovP">FOV +</button><button id="skyRe">Reset align</button></div>
+ <div id="skyBot"><div id="skyInfo"></div><div class="chips" id="g-skyz"></div><div class="chips"><button id="skyFovM">FOV −</button><button id="skyFovP">FOV +</button><button id="skyRe">Reset align</button></div>
   <div class="chips" id="g-skyr"></div><div class="chips" id="g-skys"></div>
   <div class="skyHint">Hold the phone up toward the sky. If labels sit off their planes, drag to nudge the alignment, or change FOV until the grid matches what you see.</div></div></div>
 <div id="toast"></div>
@@ -692,7 +692,7 @@ function skyProj(d,Wd,Hd){let x,y,f;
  else{const yw=SKY.manYaw*D2R,pt=SKY.manPitch*D2R;
   const fw=[Math.sin(yw)*Math.cos(pt),Math.cos(yw)*Math.cos(pt),Math.sin(pt)],rt=[Math.cos(yw),-Math.sin(yw),0],up=[-Math.sin(yw)*Math.sin(pt),-Math.cos(yw)*Math.sin(pt),Math.cos(pt)];
   x=rt[0]*d[0]+rt[1]*d[1]+rt[2]*d[2];y=up[0]*d[0]+up[1]*d[1]+up[2]*d[2];f=fw[0]*d[0]+fw[1]*d[1]+fw[2]*d[2]}
- if(f<=.02)return null;const fp=(Wd/2)/Math.tan(SKY.fov*D2R/2);return[Wd/2+x/f*fp,Hd/2-y/f*fp,f]}
+ if(f<=.02)return null;const fp=(Wd/2)/Math.tan(SKY.fov*D2R/2)*(SKY.zoom||1);return[Wd/2+x/f*fp,Hd/2-y/f*fp,f]}
 const enu=(az,el)=>[Math.sin(az*D2R)*Math.cos(el*D2R),Math.cos(az*D2R)*Math.cos(el*D2R),Math.sin(el*D2R)];
 // where the camera is pointing: search coarse then fine for the direction that lands at screen centre
 function skyAim(){if(!(SKY.sensor&&!SKY.manual))return[SKY.manYaw,SKY.manPitch];let best=null;
@@ -702,7 +702,7 @@ function skyAim(){if(!(SKY.sensor&&!SKY.manual))return[SKY.manYaw,SKY.manPitch];
 function planeLook(p,now){const[wx,,lat]=nowPos(p,now),lon=lonOf(wx),dist=hav(SKY.lat,SKY.lon,lat,lon)*1852;
  const f1=SKY.lat*D2R,f2=lat*D2R,dl=(lon-SKY.lon)*D2R,az=(Math.atan2(Math.sin(dl)*Math.cos(f2),Math.cos(f1)*Math.sin(f2)-Math.sin(f1)*Math.cos(f2)*Math.cos(dl))/D2R+360)%360;
  const h=(p.gnd?0:p.alt)*.3048-(SKY.h||0)-dist*dist/(2*6371000)*.87,el=Math.atan2(h,dist)/D2R;return{az,el,dist,lat,lon}}
-function skyEdges(src,sw,sh){const w=320,h=Math.round(w*sh/sw);edgeC.width=w;edgeC.height=h;edgeX.drawImage(src,0,0,w,h);
+function skyEdges(src,sw,sh,cx0=0,cy0=0,cw=sw,ch=sh){const w=320,h=Math.round(w*ch/cw);edgeC.width=w;edgeC.height=h;edgeX.drawImage(src,cx0,cy0,cw,ch,0,0,w,h);
  const im=edgeX.getImageData(0,0,w,h),d=im.data,g=new Float32Array(w*h);for(let i=0;i<w*h;i++)g[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;
  const o=edgeX.createImageData(w,h),od=o.data,dk=isDark()||SKY.mode!=='camera';
  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;
@@ -716,9 +716,11 @@ function skyDraw(){if(!SKY.on)return;SKY.raf=requestAnimationFrame(skyDraw);
  const restore=fr?(()=>{const s={a:SKY.alpha,b:SKY.beta,g:SKY.gamma};SKY.alpha=fr.a;SKY.beta=fr.b;SKY.gamma=fr.g;return()=>{SKY.alpha=s.a;SKY.beta=s.b;SKY.gamma=s.g}})():()=>{};
  // background: camera, wireframe edges, or nothing
  const src=fr?fr.img:(SKY.stream&&vid.readyState>=2?vid:null);
- if(src&&SKY.mode!=='grid'){const sw=fr?fr.img.width:vid.videoWidth,sh=fr?fr.img.height:vid.videoHeight,s=Math.max(Wd/sw,Hd/sh),dw=sw*s,dh=sh*s;
-  if(SKY.mode==='camera'){x.globalAlpha=.75;x.drawImage(src,(Wd-dw)/2,(Hd-dh)/2,dw,dh);x.globalAlpha=1}
-  else{const e=fr?fr.edge:skyEdges(vid,sw,sh);x.imageSmoothingEnabled=true;x.globalAlpha=.8;x.drawImage(e,(Wd-dw)/2,(Hd-dh)/2,dw,dh);x.globalAlpha=1}
+ if(src&&SKY.mode!=='grid'){const sw=fr?fr.img.width:vid.videoWidth,sh=fr?fr.img.height:vid.videoHeight,s=Math.max(Wd/sw,Hd/sh)*(SKY.zoom||1);
+  // crop the part of the frame that's on screen (cover-fit, then digital zoom about the centre)
+  const cw=Wd/s,ch=Hd/s,c0x=(sw-cw)/2,c0y=(sh-ch)/2;
+  if(SKY.mode==='camera'){x.globalAlpha=.75;x.drawImage(src,c0x,c0y,cw,ch,0,0,Wd,Hd);x.globalAlpha=1}
+  else{const e=skyEdges(src,sw,sh,c0x,c0y,cw,ch);x.imageSmoothingEnabled=true;x.globalAlpha=.8;x.drawImage(e,0,0,Wd,Hd);x.globalAlpha=1}
   // the camera's real field of view follows the image width (cover-fit)
  }
  x.font='10px ui-monospace,Menlo,Consolas,monospace';x.lineJoin='round';
@@ -766,7 +768,7 @@ function skyDraw(){if(!SKY.on)return;SKY.raf=requestAnimationFrame(skyDraw);
  // reticle + readout
  x.strokeStyle='rgba(255,255,255,.5)';x.lineWidth=1;x.beginPath();x.moveTo(Wd/2-8,Hd/2);x.lineTo(Wd/2+8,Hd/2);x.moveTo(Wd/2,Hd/2-8);x.lineTo(Wd/2,Hd/2+8);x.stroke();
  const aim=AIM;restore();
- $('skyInfo').textContent=(SKY.lat==null?'waiting for location…':'')+(SKY.lat!=null?`${list.length} planes within ${S.skyRange} mi · facing ${Math.round(aim[0])}° up ${Math.round(aim[1])}°`:'')+(SKY.sensor&&!SKY.manual?'':' · drag to look around')+(fr?' · FROZEN '+new Date(fr.t).toLocaleTimeString():'')+(SKY.acc?` · GPS ±${Math.round(SKY.acc)} m`:'')}
+ $('skyInfo').textContent=(SKY.lat==null?'waiting for location…':'')+(SKY.lat!=null?`${list.length} planes within ${S.skyRange} mi · ${(SKY.zoom||1).toFixed(1)}× · facing ${Math.round(aim[0])}° up ${Math.round(aim[1])}°`:'')+(SKY.sensor&&!SKY.manual?'':' · drag to look around')+(fr?' · FROZEN '+new Date(fr.t).toLocaleTimeString():'')+(SKY.acc?` · GPS ±${Math.round(SKY.acc)} m`:'')}
 function halo2(t,x0,y0,c,font){const x=skx;if(font)x.font=font;x.lineWidth=3;x.strokeStyle='rgba(0,0,0,.85)';x.strokeText(t,x0,y0);x.fillStyle=c;x.fillText(t,x0,y0);if(font)x.font='10px ui-monospace,Menlo,Consolas,monospace'}
 async function skyOpen(){SKY.on=true;sk.style.display='block';SKY.frozen=null;$('skyFreeze').textContent='Freeze';
  try{if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission){const r=await DeviceOrientationEvent.requestPermission();if(r!=='granted')setTimeout(()=>{if(!SKY.sensor)toast('Motion access was denied, so drag to look around. To allow it: close the browser tab and reopen floght.')},2000)}}catch(e){}
@@ -775,7 +777,7 @@ async function skyOpen(){SKY.on=true;sk.style.display='block';SKY.frozen=null;$(
  if(navigator.geolocation)SKY.watch=navigator.geolocation.watchPosition(g=>{const first=SKY.lat==null;SKY.lat=g.coords.latitude;SKY.lon=g.coords.longitude;SKY.acc=g.coords.accuracy;SKY.h=g.coords.altitude||0;if(first){srcDown.clear();tick()}},()=>{SKY.lat=latOf(cy);SKY.lon=lonOf(cx);toast('No location permission, so the sky view uses the map centre as your position.');tick()},{enableHighAccuracy:true,maximumAge:10000});
  if(SKY.mode!=='grid')skyCam();
  cancelAnimationFrame(SKY.raf);skyDraw()}
-async function skyCam(){if(SKY.stream||!navigator.mediaDevices)return;try{SKY.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280}},audio:false});vid.srcObject=SKY.stream;await vid.play()}catch(e){toast('Camera not available ('+(e.name||e)+'). The grid and planes still work.')}}
+async function skyCam(){if(SKY.stream||!navigator.mediaDevices)return;try{SKY.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920}},audio:false});vid.srcObject=SKY.stream;await vid.play()}catch(e){toast('Camera not available ('+(e.name||e)+'). The grid and planes still work.')}}
 function skyClose(){SKY.on=false;sk.style.display='none';cancelAnimationFrame(SKY.raf);removeEventListener('deviceorientationabsolute',skyOrient);removeEventListener('deviceorientation',skyOrient);
  if(SKY.stream){for(const t of SKY.stream.getTracks())t.stop();SKY.stream=null}if(SKY.watch!=null)navigator.geolocation.clearWatch(SKY.watch);SKY.watch=null;SKY.lat=null;pollSoon();dirty()}
 $('skyBtn').onclick=skyOpen;$('skyX').onclick=skyClose;
@@ -784,14 +786,20 @@ $('skyFreeze').onclick=()=>{if(SKY.frozen){SKY.frozen=null;$('skyFreeze').textCo
  SKY.frozen={t:Date.now(),a:SKY.alpha,b:SKY.beta,g:SKY.gamma,q:SKY.q&&SKY.q.slice(),img,edge};$('skyFreeze').textContent='Live'};
 radio('g-skyr',[['10','Range 10 mi'],['25','25 mi'],['50','50 mi'],['100','100 mi']],()=>String(S.skyRange),v=>{S.skyRange=+v;pollSoon()});
 radio('g-skys',[['1','Smooth: low'],['2','Medium'],['3','High']],()=>String(S.skySmooth),v=>S.skySmooth=+v);
+SKY.zoom=1;const skyZ=z=>{SKY.zoom=Math.max(1,Math.min(10,z));for(const b of $('g-skyz').children)b.setAttribute('aria-pressed',String(Math.abs(+b.dataset.z-SKY.zoom)<.05))};
+for(const z of[1,2,4,8]){const b=document.createElement('button');b.textContent=z+'×';b.dataset.z=z;b.onclick=()=>skyZ(z);$('g-skyz').appendChild(b)}skyZ(1);
 const skyModeSet=radio('g-skym',[['wire','Wireframe'],['camera','Camera'],['grid','Grid only']],()=>SKY.mode,v=>{SKY.mode=S.skyMode=v;if(v!=='grid'&&SKY.on)skyCam()});
 $('skyFovM').onclick=()=>{SKY.fov=S.skyFov=Math.max(20,SKY.fov-5);save()};$('skyFovP').onclick=()=>{SKY.fov=S.skyFov=Math.min(100,SKY.fov+5);save()};
 $('skyRe').onclick=()=>{SKY.yawN=0;SKY.pitchN=0;SKY.manual=!SKY.sensor;toast('Alignment reset.')};
 // drag: with sensors it nudges the compass/tilt alignment; without, it looks around
-{let d=null;skc.addEventListener('pointerdown',e=>{d={x:e.clientX,y:e.clientY,x0:e.clientX,y0:e.clientY}});
- skc.addEventListener('pointermove',e=>{if(!d)return;const k=SKY.fov/skc.clientWidth,dx=(e.clientX-d.x)*k,dy=(e.clientY-d.y)*k;d.x=e.clientX;d.y=e.clientY;
+{let d=null;const pts=new Map();let pinch=null;
+ skc.addEventListener('pointerdown',e=>{pts.set(e.pointerId,[e.clientX,e.clientY]);if(pts.size===2){const[a,b]=[...pts.values()];pinch={d:Math.hypot(a[0]-b[0],a[1]-b[1]),z:SKY.zoom};d=null;return}d={x:e.clientX,y:e.clientY,x0:e.clientX,y0:e.clientY}});
+ skc.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;pts.set(e.pointerId,[e.clientX,e.clientY]);if(pinch&&pts.size>=2){const[a,b]=[...pts.values()];skyZ(pinch.z*Math.hypot(a[0]-b[0],a[1]-b[1])/pinch.d)}});
+ const up=e=>{pts.delete(e.pointerId);if(pts.size<2&&pinch){pinch=null;d=null}};skc.addEventListener('pointercancel',up);
+ skc.addEventListener('wheel',e=>{e.preventDefault();skyZ(SKY.zoom*Math.exp(-e.deltaY/300))},{passive:false});
+ skc.addEventListener('pointermove',e=>{if(!d)return;const k=SKY.fov/(SKY.zoom||1)/skc.clientWidth,dx=(e.clientX-d.x)*k,dy=(e.clientY-d.y)*k;d.x=e.clientX;d.y=e.clientY;
   if(SKY.sensor&&!SKY.manual){SKY.yawN+=dx;SKY.pitchN-=dy}else{SKY.manYaw=(SKY.manYaw-dx+360)%360;SKY.manPitch=Math.max(-10,Math.min(89,SKY.manPitch+dy))}});
- skc.addEventListener('pointerup',e=>{if(d&&Math.hypot(e.clientX-d.x0,e.clientY-d.y0)<8){let b=null,bd=1e9;for(const h of SKY.hits){const dd=Math.hypot(h.x-e.clientX,h.y-e.clientY);if(dd<h.r+14&&dd<bd){bd=dd;b=h}}
+ skc.addEventListener('pointerup',e=>{up(e);if(d&&Math.hypot(e.clientX-d.x0,e.clientY-d.y0)<8){let b=null,bd=1e9;for(const h of SKY.hits){const dd=Math.hypot(h.x-e.clientX,h.y-e.clientY);if(dd<h.r+14&&dd<bd){bd=dd;b=h}}
    if(b){sel=b.p.id;selAP=null;wantRoute(b.p);wantPhoto(b.p)}else{sel=null}dirty()}d=null})}
 
 cv.addEventListener('contextmenu',e=>e.preventDefault());
@@ -864,7 +872,7 @@ $('relay').value=S.relay||'';$('relaySave').onclick=()=>{S.relay=$('relay').valu
 chips('g-proxy',[['proxy','Proxy fallback']],k=>S[k],(k,v)=>{S[k]=v?1:0;srcDown.clear();tick()});
 radio('g-src',[['auto','Live (auto demo)'],['live','Live only'],['demo','Demo only']],()=>S.src,v=>{S.src=v;AC.clear();sel=null;demoAC=[];mode=v==='demo'?'demo':'offline';tick()});
 
-$('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lines=['build: 1129-1850','online: '+navigator.onLine];out.textContent='testing…';
+$('diag').onclick=async()=>{const out=$('diagOut'),la=latOf(cy),lo=lonOf(cx),lines=['build: 1129-2100','online: '+navigator.onLine];out.textContent='testing…';
  const tests=[['control: github',()=>'https://api.github.com/zen'],['control: adsbdb',()=>'https://api.adsbdb.com/v0/callsign/UAL1'],...SRCS.map(sr=>[sr[0],()=>sr[1](la,lo,20)])];
  for(const[nm,uf]of tests){const url=uf(),t0=performance.now();let r;
   try{const res=await fetch(url,{referrerPolicy:'no-referrer'});r='HTTP '+res.status+' · '+Math.round(performance.now()-t0)+' ms'}
