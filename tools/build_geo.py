@@ -51,16 +51,26 @@ geo={
 geo['rangeNames']=[[round(f['properties']['NAME'] and 0,0)] for f in []]
 geo['peaks']=[[round(f['properties']['long_x'],2),round(f['properties']['lat_y'],2),f['properties']['name'],f['properties']['elevation']]
   for f in load('ne_10m_geography_regions_elevation_points.json')['features'] if f['properties'].get('elevation')]
+rw={}
+for r in csv.DictReader(open(os.path.join(D,'runways.csv'),encoding='utf-8')):
+    if r['closed']=='1' or not r['length_ft']: continue
+    try: ln=int(float(r['length_ft']))
+    except: continue
+    rw.setdefault(r['airport_ident'],[]).append((ln,f"{r['le_ident']}/{r['he_ident']}"))
 ap=[]
 for r in csv.DictReader(open(os.path.join(D,'airports.csv'),encoding='utf-8')):
     t=r['type']
     if t=='large_airport' or (t=='medium_airport' and r['scheduled_service']=='yes'):
-        ap.append([round(float(r['longitude_deg']),3),round(float(r['latitude_deg']),3),r['iata_code'] or r['ident'],2 if t=='large_airport' else 1,r['ident']])
+        runs=sorted(rw.get(r['ident'],[]),reverse=True)[:4]
+        wiki=r['wikipedia_link'].split('/wiki/')[-1] if '/wiki/' in r['wikipedia_link'] else ''
+        try: el=int(float(r['elevation_ft']))
+        except: el=None
+        ap.append([round(float(r['longitude_deg']),3),round(float(r['latitude_deg']),3),r['iata_code'] or r['ident'],2 if t=='large_airport' else 1,r['ident'],r['name'],r['municipality'],r['iso_country'],el,wiki,[f"{n} {l}" for l,n in runs]])
 geo['airports']=ap
 cities=[]
 for f in load('ne_10m_populated_places_simple.json')['features']:
     p=f['properties']
-    if (p.get('pop_max') or 0)>=30000:
+    if (p.get('pop_max') or 0)>=1:
         cities.append([round(p['longitude'],2),round(p['latitude'],2),p['nameascii'] or p['name'],p['pop_max']])
 cities.sort(key=lambda c:-c[3])
 geo['cities']=cities
